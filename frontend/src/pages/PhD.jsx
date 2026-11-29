@@ -102,7 +102,7 @@ const PhD = () => {
     }
   }, [location]);
 
-  // ========== COMING SOON SECTIONS (NEW CARDS) ==========
+  // ========== COMING SOON SECTIONS ==========
   const comingSoonSections = [
     {
       id: "notes",
@@ -241,62 +241,63 @@ const PhD = () => {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 max-w-6xl mx-auto">
+        {/* ✅ FIXED GRID FOR MOBILE: 3 CARDS */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-6 max-w-6xl mx-auto">
           {comingSoonSections.map((section, index) => {
             const Icon = section.icon;
             return (
               <div
                 key={section.id}
                 id={section.id}
-                className={`group relative rounded-3xl p-6 sm:p-7 border-2 ${section.border} bg-gradient-to-br ${section.bgGradient} overflow-hidden transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl animate-hero-fade`}
+                className={`group relative rounded-xl sm:rounded-3xl p-3 sm:p-7 border-2 ${section.border} bg-gradient-to-br ${section.bgGradient} overflow-hidden transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl animate-hero-fade`}
                 style={{ animationDelay: `${index * 0.1}s` }}
               >
                 <div className="absolute inset-0 shimmer-bg opacity-50 pointer-events-none"></div>
 
-                <div className={`absolute -top-10 -right-10 w-32 h-32 rounded-full bg-gradient-to-br ${section.gradient} opacity-10 group-hover:opacity-20 transition-opacity duration-500`}></div>
+                <div className={`absolute -top-10 -right-10 w-24 sm:w-32 h-24 sm:h-32 rounded-full bg-gradient-to-br ${section.gradient} opacity-10 group-hover:opacity-20 transition-opacity duration-500`}></div>
 
                 <div className="relative z-10">
-                  <div className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${section.gradient} flex items-center justify-center mb-5 shadow-xl animate-float-icon`}>
-                    <Icon className="text-white" size={28} />
+                  <div className={`w-10 h-10 sm:w-16 sm:h-16 rounded-xl sm:rounded-2xl bg-gradient-to-br ${section.gradient} flex items-center justify-center mb-2 sm:mb-5 shadow-xl animate-float-icon`}>
+                    <Icon className="text-white" size={18} />
                   </div>
 
-                  <h3 className="text-xl font-['Space_Grotesk'] font-extrabold text-gray-800 mb-1">
+                  <h3 className="text-[11px] sm:text-xl font-['Space_Grotesk'] font-extrabold text-gray-800 mb-1 leading-tight line-clamp-2">
                     {section.title}
                   </h3>
 
-                  <p className={`text-xs font-['Inter'] font-bold ${section.textColor} uppercase tracking-wide mb-3`}>
+                  <p className={`text-[8px] sm:text-xs font-['Inter'] font-bold ${section.textColor} uppercase tracking-wide mb-1.5 sm:mb-3 line-clamp-1`}>
                     {section.subtitle}
                   </p>
 
-                  <p className="text-sm font-['Inter'] text-gray-600 leading-relaxed mb-5">
+                  <p className="text-[9px] sm:text-sm font-['Inter'] text-gray-600 leading-relaxed mb-2 sm:mb-5 line-clamp-3 hidden sm:block">
                     {section.description}
                   </p>
 
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 backdrop-blur-sm border border-white/60 shadow-md">
-                    <Clock size={14} className={`${section.textColor} animate-pulse`} />
-                    <span className={`text-xs font-['Inter'] font-bold ${section.textColor}`}>
-                      Coming Soon
+                  <div className="inline-flex items-center gap-1 px-1.5 sm:px-4 py-1 sm:py-2 rounded-full bg-white/80 backdrop-blur-sm border border-white/60 shadow-md">
+                    <Clock size={9} className={`sm:size-3.5 ${section.textColor} animate-pulse`} />
+                    <span className={`text-[8px] sm:text-xs font-['Inter'] font-bold ${section.textColor}`}>
+                      Soon
                     </span>
-                    <Sparkles size={12} className={`${section.textColor} animate-pulse`} />
+                    <Sparkles size={8} className={`sm:size-3 ${section.textColor} animate-pulse`} />
                   </div>
                 </div>
 
-                <div className={`absolute bottom-0 left-0 right-0 h-1.5 bg-gradient-to-r ${section.gradient} transform scale-x-0 group-hover:scale-x-100 transition-transform duration-700 origin-left rounded-b-3xl`}></div>
+                <div className={`absolute bottom-0 left-0 right-0 h-1.5 bg-gradient-to-r ${section.gradient} transform scale-x-0 group-hover:scale-x-100 transition-transform duration-700 origin-left rounded-b-xl sm:rounded-b-3xl`}></div>
               </div>
             );
           })}
         </div>
 
         <div className="text-center mt-14 animate-hero-fade" style={{ animationDelay: "0.5s" }}>
-          <div className="inline-flex flex-col sm:flex-row items-center gap-3 px-6 py-4 rounded-2xl bg-white border-2 border-sky-100 shadow-lg">
+          <div className="inline-flex flex-col sm:flex-row items-center gap-3 px-4 sm:px-6 py-3 sm:py-4 rounded-2xl bg-white border-2 border-sky-100 shadow-lg">
             <div className="flex items-center gap-2">
-              <Crown size={20} className="text-amber-500" />
-              <span className="text-sm font-['Inter'] font-semibold text-gray-700">
+              <Crown size={16} className="sm:size-5 text-amber-500" />
+              <span className="text-[10px] sm:text-sm font-['Inter'] font-semibold text-gray-700">
                 Want to be notified when it launches?
               </span>
             </div>
-            <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-sky-500 to-purple-600 text-white text-sm font-['Inter'] font-bold shadow-md">
-              <Rocket size={16} />
+            <div className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-sky-500 to-purple-600 text-white text-[10px] sm:text-sm font-['Inter'] font-bold shadow-md">
+              <Rocket size={14} className="sm:size-4" />
               <span>Stay Tuned</span>
             </div>
           </div>

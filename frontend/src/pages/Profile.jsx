@@ -180,17 +180,9 @@ const Profile = () => {
     }
   };
 
-  // Resolve a purchased course scope (example: d.pharm|notes|1|hindi)
-  // into the actual MongoDB document ID used by the protected download API.
   const resolvePurchasedFile = async (item) => {
     const token = localStorage.getItem("userToken") || localStorage.getItem("token");
     const productId = String(item?.productId || "");
-    console.log("PURCHASE DEBUG:", {
-  productId,
-  productType: item?.productType,
-  productTitle: item?.productTitle,
-  fullItem: item
-});
 
     if (/^[a-f\d]{24}$/i.test(productId)) {
       return {
@@ -199,34 +191,32 @@ const Profile = () => {
       };
     }
 
-   let courseRaw;
-let category;
-let scopeValue;
-let language;
+    let courseRaw;
+    let category;
+    let scopeValue;
+    let language;
 
-const bPharmMatch = productId.match(
-  /^bpharm:(.+):semester:(\d+)$/i
-);
+    const bPharmMatch = productId.match(
+      /^bpharm:(.+):semester:(\d+)$/i
+    );
 
-if (bPharmMatch) {
-  // B.Pharm format: bpharm:notes:semester:1
-  courseRaw = "b.pharm";
-  category = bPharmMatch[1].toLowerCase().replace(/[\s_-]+/g, "");
-  scopeValue = bPharmMatch[2];
-  language = "";
-} else {
-  // Existing D.Pharm, M.Pharm, Pharm.D legacy format
-  const parts = productId.split("|").map((part) => part.trim());
+    if (bPharmMatch) {
+      courseRaw = "b.pharm";
+      category = bPharmMatch[1].toLowerCase().replace(/[\s_-]+/g, "");
+      scopeValue = bPharmMatch[2];
+      language = "";
+    } else {
+      const parts = productId.split("|").map((part) => part.trim());
 
-  if (parts.length < 3) {
-    throw new Error("Purchase reference is invalid. Please contact support.");
-  }
+      if (parts.length < 3) {
+        throw new Error("Purchase reference is invalid. Please contact support.");
+      }
 
-  courseRaw = parts[0].toLowerCase();
-  category = parts[1].toLowerCase().replace(/[\s_-]+/g, "");
-  scopeValue = parts[2].toLowerCase();
-  language = (parts[3] || "").toLowerCase();
-}
+      courseRaw = parts[0].toLowerCase();
+      category = parts[1].toLowerCase().replace(/[\s_-]+/g, "");
+      scopeValue = parts[2].toLowerCase();
+      language = (parts[3] || "").toLowerCase();
+    }
     const courseMap = {
       "d.pharm": "D.Pharm", dpharm: "D.Pharm",
       "b.pharm": "B.Pharm", bpharm: "B.Pharm",
@@ -286,9 +276,6 @@ if (bPharmMatch) {
       const match = text.match(/[1-6]/);
       return match ? match[0] : text;
     };
-
-
-
 
     const matches = files.filter((file) => {
       const fileScope = file.year || file.semester;
@@ -393,7 +380,6 @@ if (bPharmMatch) {
     }
   };
 
-  // Delete using unique _id
   const handleDeleteDownload = async () => {
     if (!itemToDelete) return;
     
@@ -477,18 +463,13 @@ if (bPharmMatch) {
     return formatDate(date);
   };
 
-  // Six-calendar-month expiry. Prefer backend expiresAt; calculate for legacy rows.
   const getExpiryDate = (purchase) => {
     if (!purchase) return null;
     if (purchase.expiresAt) return new Date(purchase.expiresAt);
     const start = purchase.purchasedAt ? new Date(purchase.purchasedAt) : null;
     if (!start || Number.isNaN(start.getTime())) return null;
     const expiry = new Date(start);
-
-
     expiry.setMonth(expiry.getMonth() + 6);
-
-    
     return expiry;
   };
 
@@ -508,7 +489,6 @@ if (bPharmMatch) {
   const findPurchaseForDownload = (download) => {
     const purchasesList = user?.purchasedItems || [];
 
-    // Prefer the exact purchase subdocument ID saved with the download.
     const purchaseId = String(download?.purchaseId ?? "").trim();
     if (purchaseId) {
       return purchasesList.find(
@@ -516,8 +496,6 @@ if (bPharmMatch) {
       ) || null;
     }
 
-    // Backward compatibility: use contentKey only when it identifies
-    // exactly one purchase. Never guess by title or product document ID.
     const contentKey = String(download?.contentKey ?? "").trim();
     if (contentKey) {
       const matches = purchasesList.filter(
@@ -527,24 +505,19 @@ if (bPharmMatch) {
       return matches.length === 1 ? matches[0] : null;
     }
 
-    // Old history records without a reliable link cannot be associated safely.
     return null;
   };
 
   const allPurchases = user?.purchasedItems || [];
   const allDownloads = user?.downloadHistory || [];
-  // Hide expired records immediately in the profile UI. Server-side cleanup must
-  // still run to physically remove expired subdocuments from MongoDB.
   const purchases = allPurchases.filter(
-  (item) => !getCountdown(item).expired
-);
+    (item) => !getCountdown(item).expired
+  );
 
-const downloads = allDownloads.filter((item) => {
-  const purchase = findPurchaseForDownload(item);
-
-  
-  return !purchase || !getCountdown(purchase).expired;
-});
+  const downloads = allDownloads.filter((item) => {
+    const purchase = findPurchaseForDownload(item);
+    return !purchase || !getCountdown(purchase).expired;
+  });
   const totalSpent = purchases.reduce((sum, item) => sum + (item.amount || 499), 0);
   const totalDownloads = downloads.length;
 
@@ -590,20 +563,20 @@ const downloads = allDownloads.filter((item) => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-blue-100 flex items-center justify-center">
+      <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-blue-100 flex items-center justify-center px-4">
         <div className="text-center">
-          <div className="relative w-32 h-32 mx-auto mb-6">
+          <div className="relative w-24 h-24 sm:w-32 sm:h-32 mx-auto mb-6">
             <div className="absolute inset-0 border-4 border-sky-200 rounded-full animate-ping"></div>
             <div className="absolute inset-0 border-4 border-sky-500 rounded-full border-t-transparent animate-spin"></div>
             <div className="absolute inset-3 border-4 border-purple-400 rounded-full border-b-transparent animate-spin animation-delay-300"></div>
             <div className="absolute inset-6 border-4 border-pink-400 rounded-full border-l-transparent animate-spin animation-delay-600"></div>
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-12 h-12 bg-gradient-to-r from-sky-500 to-purple-500 rounded-xl animate-bounce flex items-center justify-center">
-                <Rocket size={24} className="text-white" />
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-r from-sky-500 to-purple-500 rounded-xl animate-bounce flex items-center justify-center">
+                <Rocket size={20} className="text-white" />
               </div>
             </div>
           </div>
-          <p className="text-xl font-semibold text-gray-700 animate-pulse">Loading your profile...</p>
+          <p className="text-lg sm:text-xl font-semibold text-gray-700 animate-pulse">Loading your profile...</p>
           <p className="text-gray-400 text-sm mt-2">Please wait a moment</p>
         </div>
       </div>
@@ -611,42 +584,46 @@ const downloads = allDownloads.filter((item) => {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-indigo-100 py-10 px-4 sm:px-6 lg:px-8 overflow-x-hidden">
+    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-indigo-100 py-6 sm:py-10 px-3 sm:px-6 lg:px-8 overflow-x-hidden">
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 left-10 w-[500px] h-[500px] bg-gradient-to-r from-sky-200/30 to-blue-200/30 rounded-full filter blur-3xl animate-pulse-slow"></div>
-        <div className="absolute bottom-20 right-10 w-[500px] h-[500px] bg-gradient-to-r from-purple-200/20 to-pink-200/20 rounded-full filter blur-3xl animate-pulse-slow animation-delay-2000"></div>
-        {[...Array(20)].map((_, i) => (
-          <div key={i} className="absolute w-2 h-2 bg-gradient-to-r from-sky-400 to-purple-400 rounded-full animate-float" style={{ top: `${Math.random() * 100}%`, left: `${Math.random() * 100}%`, animationDelay: `${Math.random() * 5}s`, animationDuration: `${3 + Math.random() * 5}s`, opacity: 0.4 }} />
+        <div className="absolute top-20 left-10 w-[300px] sm:w-[500px] h-[300px] sm:h-[500px] bg-gradient-to-r from-sky-200/30 to-blue-200/30 rounded-full filter blur-3xl animate-pulse-slow"></div>
+        <div className="absolute bottom-20 right-10 w-[300px] sm:w-[500px] h-[300px] sm:h-[500px] bg-gradient-to-r from-purple-200/20 to-pink-200/20 rounded-full filter blur-3xl animate-pulse-slow animation-delay-2000"></div>
+        {[...Array(12)].map((_, i) => (
+          <div key={i} className="absolute w-1.5 h-1.5 sm:w-2 sm:h-2 bg-gradient-to-r from-sky-400 to-purple-400 rounded-full animate-float" style={{ top: `${Math.random() * 100}%`, left: `${Math.random() * 100}%`, animationDelay: `${Math.random() * 5}s`, animationDuration: `${3 + Math.random() * 5}s`, opacity: 0.4 }} />
         ))}
       </div>
 
       <div className="relative z-10 max-w-6xl mx-auto">
-        <div className="mb-10 text-center">
-          <div className="inline-flex items-center gap-2 px-5 py-2.5 bg-white/60 backdrop-blur-md rounded-full border border-white/50 shadow-lg mb-4 hover:scale-105 transition-all duration-300 animate-float">
-            <Crown size={16} className="text-amber-500" />
-            <span className="text-sm text-gray-700">Welcome Back, <span className="font-bold bg-gradient-to-r from-sky-600 to-purple-600 bg-clip-text text-transparent">{user?.name?.split(' ')[0]}</span>!</span>
-            <Sparkles size={14} className="text-sky-500 animate-pulse" />
+        {/* Header */}
+        <div className="mb-8 sm:mb-10 text-center">
+          <div className="inline-flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 bg-white/60 backdrop-blur-md rounded-full border border-white/50 shadow-lg mb-3 sm:mb-4 hover:scale-105 transition-all duration-300 animate-float">
+            <Crown size={14} className="sm:size-4 text-amber-500" />
+            <span className="text-xs sm:text-sm text-gray-700">Welcome Back, <span className="font-bold bg-gradient-to-r from-sky-600 to-purple-600 bg-clip-text text-transparent">{user?.name?.split(' ')[0]}</span>!</span>
+            <Sparkles size={12} className="sm:size-3.5 text-sky-500 animate-pulse" />
           </div>
-          <h1 className="text-5xl md:text-7xl font-bold bg-gradient-to-r from-sky-600 via-purple-600 to-pink-600 bg-clip-text text-transparent animate-gradient drop-shadow-2xl">Profile Dashboard</h1>
-          <p className="text-gray-500 mt-3 text-lg">Manage your account and track your activity</p>
+          <h1 className="text-3xl sm:text-5xl md:text-7xl font-bold bg-gradient-to-r from-sky-600 via-purple-600 to-pink-600 bg-clip-text text-transparent animate-gradient drop-shadow-2xl leading-tight">
+            Profile Dashboard
+          </h1>
+          <p className="text-gray-500 mt-2 sm:mt-3 text-sm sm:text-lg">Manage your account and track your activity</p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
+        {/* Stats — 2 cols on mobile, 4 on desktop */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6 mb-8 sm:mb-10">
           {stats.map((stat, idx) => (
-            <div key={idx} className={`group relative ${stat.bg} rounded-2xl p-6 shadow-lg border border-white/50 backdrop-blur-sm transition-all duration-500 hover:shadow-2xl hover:-translate-y-2 cursor-pointer overflow-hidden`}>
+            <div key={idx} className={`group relative ${stat.bg} rounded-xl sm:rounded-2xl p-3 sm:p-6 shadow-lg border border-white/50 backdrop-blur-sm transition-all duration-500 hover:shadow-2xl hover:-translate-y-2 cursor-pointer overflow-hidden`}>
               <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000 bg-gradient-to-r from-transparent via-white/40 to-transparent skew-x-12"></div>
-              <div className={`absolute -top-12 -right-12 w-32 h-32 rounded-full bg-gradient-to-br ${stat.gradient} opacity-0 group-hover:opacity-20 transition-opacity duration-700 blur-xl`}></div>
+              <div className={`absolute -top-12 -right-12 w-24 sm:w-32 h-24 sm:h-32 rounded-full bg-gradient-to-br ${stat.gradient} opacity-0 group-hover:opacity-20 transition-opacity duration-700 blur-xl`}></div>
               <div className="relative">
                 <div className="flex items-center justify-between">
-                  <div className={`w-14 h-14 bg-gradient-to-br ${stat.gradient} rounded-2xl flex items-center justify-center shadow-md group-hover:scale-110 group-hover:rotate-3 transition-all duration-500`}>
-                    <stat.icon size={26} className="text-white" />
+                  <div className={`w-10 h-10 sm:w-14 sm:h-14 bg-gradient-to-br ${stat.gradient} rounded-xl sm:rounded-2xl flex items-center justify-center shadow-md group-hover:scale-110 group-hover:rotate-3 transition-all duration-500`}>
+                    <stat.icon size={18} className="sm:size-6 text-white" />
                   </div>
-                  <div className="w-1 h-12 bg-gradient-to-b from-gray-300 to-transparent rounded-full group-hover:h-16 transition-all duration-500"></div>
+                  <div className="hidden sm:block w-1 h-12 bg-gradient-to-b from-gray-300 to-transparent rounded-full group-hover:h-16 transition-all duration-500"></div>
                 </div>
-                <div className="mt-4">
-                  <p className="text-gray-600 text-sm font-medium tracking-wide">{stat.label}</p>
-                  <p className={`text-3xl font-bold ${stat.text} mt-1`}>{stat.value}</p>
-                  <div className="mt-3 h-1.5 bg-gray-200/50 rounded-full overflow-hidden">
+                <div className="mt-2 sm:mt-4">
+                  <p className="text-gray-600 text-[10px] sm:text-sm font-medium tracking-wide">{stat.label}</p>
+                  <p className={`text-lg sm:text-3xl font-bold ${stat.text} mt-0.5 sm:mt-1`}>{stat.value}</p>
+                  <div className="mt-2 sm:mt-3 h-1 sm:h-1.5 bg-gray-200/50 rounded-full overflow-hidden">
                     <div className={`h-full bg-gradient-to-r ${stat.gradient} rounded-full transition-all duration-700 group-hover:w-full`} style={{ width: '65%' }}></div>
                   </div>
                 </div>
@@ -655,69 +632,71 @@ const downloads = allDownloads.filter((item) => {
           ))}
         </div>
 
-        <div className="flex gap-3 mb-8 bg-white/60 backdrop-blur-md p-1.5 rounded-2xl w-fit mx-auto shadow-xl border border-white/50">
-          <button onClick={() => setActiveTab("downloads")} className={`px-8 py-3 rounded-xl font-semibold transition-all duration-500 flex items-center gap-2 transform hover:scale-105 ${activeTab === "downloads" ? "bg-gradient-to-r from-sky-600 to-blue-600 text-white shadow-lg" : "text-gray-700 hover:text-gray-900 hover:bg-white/50"}`}>
-            <Download size={18} /> Downloads ({totalDownloads})
+        {/* Tabs — scrollable on mobile */}
+        <div className="flex gap-2 sm:gap-3 mb-6 sm:mb-8 bg-white/60 backdrop-blur-md p-1.5 rounded-2xl w-full sm:w-fit mx-auto shadow-xl border border-white/50 overflow-x-auto">
+          <button onClick={() => setActiveTab("downloads")} className={`px-4 sm:px-8 py-2.5 sm:py-3 rounded-xl font-semibold text-xs sm:text-base transition-all duration-500 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap ${activeTab === "downloads" ? "bg-gradient-to-r from-sky-600 to-blue-600 text-white shadow-lg" : "text-gray-700 hover:text-gray-900 hover:bg-white/50"}`}>
+            <Download size={14} className="sm:size-4.5" /> Downloads ({totalDownloads})
           </button>
-          <button onClick={() => setActiveTab("purchases")} className={`px-8 py-3 rounded-xl font-semibold transition-all duration-500 flex items-center gap-2 transform hover:scale-105 ${activeTab === "purchases" ? "bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-lg" : "text-gray-700 hover:text-gray-900 hover:bg-white/50"}`}>
-            <ShoppingBag size={18} /> Purchases ({purchases.length})
+          <button onClick={() => setActiveTab("purchases")} className={`px-4 sm:px-8 py-2.5 sm:py-3 rounded-xl font-semibold text-xs sm:text-base transition-all duration-500 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap ${activeTab === "purchases" ? "bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-lg" : "text-gray-700 hover:text-gray-900 hover:bg-white/50"}`}>
+            <ShoppingBag size={14} className="sm:size-4.5" /> Purchases ({purchases.length})
           </button>
-          <button onClick={() => setActiveTab("settings")} className={`px-8 py-3 rounded-xl font-semibold transition-all duration-500 flex items-center gap-2 transform hover:scale-105 ${activeTab === "settings" ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg" : "text-gray-700 hover:text-gray-900 hover:bg-white/50"}`}>
-            <Settings size={18} /> Settings
+          <button onClick={() => setActiveTab("settings")} className={`px-4 sm:px-8 py-2.5 sm:py-3 rounded-xl font-semibold text-xs sm:text-base transition-all duration-500 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap ${activeTab === "settings" ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg" : "text-gray-700 hover:text-gray-900 hover:bg-white/50"}`}>
+            <Settings size={14} className="sm:size-4.5" /> Settings
           </button>
         </div>
 
+        {/* Downloads Tab */}
         {activeTab === "downloads" && (
-          <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl border border-white/50 overflow-hidden p-6">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 bg-gradient-to-br from-sky-500 to-blue-500 rounded-xl flex items-center justify-center shadow-md">
-                  <Download size={20} className="text-white" />
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl border border-white/50 overflow-hidden p-3 sm:p-6">
+            <div className="flex items-center justify-between mb-4 sm:mb-6">
+              <div className="flex items-center gap-2 sm:gap-3">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-sky-500 to-blue-500 rounded-xl flex items-center justify-center shadow-md">
+                  <Download size={18} className="sm:size-5 text-white" />
                 </div>
                 <div>
-                  <h2 className="text-2xl font-bold text-gray-800">Download History</h2>
-                  <p className="text-gray-500 text-sm">Content you've downloaded</p>
+                  <h2 className="text-lg sm:text-2xl font-bold text-gray-800">Download History</h2>
+                  <p className="text-gray-500 text-[10px] sm:text-sm">Content you've downloaded</p>
                 </div>
               </div>
-              <button onClick={refreshUserData} disabled={refreshing} className="p-2 rounded-xl bg-gray-100 hover:bg-gray-200 transition-all duration-300 disabled:opacity-50">
-                <RefreshCw size={18} className={`text-gray-600 ${refreshing ? 'animate-spin' : ''}`} />
+              <button onClick={refreshUserData} disabled={refreshing} className="p-1.5 sm:p-2 rounded-xl bg-gray-100 hover:bg-gray-200 transition-all duration-300 disabled:opacity-50">
+                <RefreshCw size={16} className={`sm:size-4.5 text-gray-600 ${refreshing ? 'animate-spin' : ''}`} />
               </button>
             </div>
 
             {downloads.length === 0 ? (
-              <div className="text-center py-20">
-                <div className="w-32 h-32 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-6 animate-float">
-                  <Download size={56} className="text-gray-300" />
+              <div className="text-center py-12 sm:py-20">
+                <div className="w-24 h-24 sm:w-32 sm:h-32 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6 animate-float">
+                  <Download size={44} className="sm:size-14 text-gray-300" />
                 </div>
-                <h3 className="text-2xl font-semibold text-gray-700 mb-3">No downloads yet</h3>
-                <p className="text-gray-400 mb-6">Start exploring and download content</p>
-                <button onClick={() => navigate('/bpharm')} className="inline-flex items-center gap-2 px-8 py-3 bg-gradient-to-r from-sky-600 to-blue-600 text-white rounded-xl font-semibold hover:scale-105 transition-all duration-300 shadow-lg">
-                  Browse Content <ArrowRight size={18} />
+                <h3 className="text-lg sm:text-2xl font-semibold text-gray-700 mb-2 sm:mb-3">No downloads yet</h3>
+                <p className="text-gray-400 text-sm mb-4 sm:mb-6">Start exploring and download content</p>
+                <button onClick={() => navigate('/bpharm')} className="inline-flex items-center gap-2 px-6 sm:px-8 py-2.5 sm:py-3 bg-gradient-to-r from-sky-600 to-blue-600 text-white rounded-xl font-semibold text-sm sm:text-base hover:scale-105 transition-all duration-300 shadow-lg">
+                  Browse Content <ArrowRight size={16} className="sm:size-4.5" />
                 </button>
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-3 sm:space-y-4">
                 {downloads.map((item, index) => (
-                  <div key={item._id || index} className="group bg-white rounded-xl p-5 border border-gray-100 hover:border-sky-200 hover:shadow-xl transition-all duration-500 hover:-translate-y-2">
-                    <div className="flex items-center justify-between flex-wrap gap-4">
-                      <div className="flex items-center gap-4">
-                        <div className={`w-14 h-14 rounded-xl flex items-center justify-center ${getProductLightColor(item.productType)} group-hover:scale-110 group-hover:rotate-12 transition-all duration-500 border shadow-md`}>
+                  <div key={item._id || index} className="group bg-white rounded-xl p-3 sm:p-5 border border-gray-100 hover:border-sky-200 hover:shadow-xl transition-all duration-500 hover:-translate-y-1">
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
+                      <div className="flex items-center gap-3 sm:gap-4 w-full sm:w-auto">
+                        <div className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center ${getProductLightColor(item.productType)} group-hover:scale-110 group-hover:rotate-12 transition-all duration-500 border shadow-md flex-shrink-0`}>
                           {getProductIcon(item.productType)}
                         </div>
-                        <div>
-                          <h4 className="font-bold text-gray-800 text-lg">{item.productTitle || 'Study Material'}</h4>
-                          <div className="flex items-center gap-3 mt-1 flex-wrap">
-                            <span className={`text-xs px-3 py-1 rounded-full ${getProductLightColor(item.productType)} font-medium`}>
+                        <div className="min-w-0 flex-1">
+                          <h4 className="font-bold text-gray-800 text-sm sm:text-lg truncate">{item.productTitle || 'Study Material'}</h4>
+                          <div className="flex items-center gap-1.5 sm:gap-3 mt-1 flex-wrap">
+                            <span className={`text-[9px] sm:text-xs px-2 sm:px-3 py-0.5 sm:py-1 rounded-full ${getProductLightColor(item.productType)} font-medium`}>
                               {getProductTypeName(item.productType)}
                             </span>
-                            <span className="text-xs text-gray-400 flex items-center gap-1">
-                              <Clock size={12} /> {formatRelativeTime(item.downloadedAt)}
+                            <span className="text-[9px] sm:text-xs text-gray-400 flex items-center gap-1">
+                              <Clock size={10} className="sm:size-3" /> {formatRelativeTime(item.downloadedAt)}
                             </span>
                             {(() => {
                               const linkedPurchase = findPurchaseForDownload(item);
                               return (
-                                <span className={`text-xs px-2 py-1 rounded-full flex items-center gap-1 ${linkedPurchase && getCountdown(linkedPurchase).expired ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-700"}`}>
-                                  <Clock size={12} />
+                                <span className={`text-[9px] sm:text-xs px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full flex items-center gap-1 ${linkedPurchase && getCountdown(linkedPurchase).expired ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-700"}`}>
+                                  <Clock size={10} className="sm:size-3" />
                                   {linkedPurchase ? getCountdown(linkedPurchase).label : "Link purchase to see expiry"}
                                 </span>
                               );
@@ -725,21 +704,21 @@ const downloads = allDownloads.filter((item) => {
                           </div>
                         </div>
                       </div>
-                      <div className="flex gap-3">
-                        <button onClick={() => handleViewFile(item)} className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold hover:scale-105 transition-all duration-300 flex items-center gap-2 shadow-md">
-                          <Eye size={16} /> View
+                      <div className="grid grid-cols-3 gap-1.5 sm:flex sm:gap-3 w-full sm:w-auto">
+                        <button onClick={() => handleViewFile(item)} className="px-2 sm:px-6 py-2 sm:py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold text-[10px] sm:text-base hover:scale-105 transition-all duration-300 flex items-center justify-center gap-1 sm:gap-2 shadow-md">
+                          <Eye size={12} className="sm:size-4" /> View
                         </button>
-                        <button onClick={() => handleDownloadFile(item)} className="px-6 py-3 rounded-xl bg-gradient-to-r from-sky-500 to-blue-500 text-white font-semibold hover:scale-105 transition-all duration-300 flex items-center gap-2 shadow-md">
-                          <Download size={16} /> Download
+                        <button onClick={() => handleDownloadFile(item)} className="px-2 sm:px-6 py-2 sm:py-3 rounded-xl bg-gradient-to-r from-sky-500 to-blue-500 text-white font-semibold text-[10px] sm:text-base hover:scale-105 transition-all duration-300 flex items-center justify-center gap-1 sm:gap-2 shadow-md">
+                          <Download size={12} className="sm:size-4" /> Download
                         </button>
                         <button 
                           onClick={() => {
                             setItemToDelete(item);
                             setShowDeleteConfirm(true);
                           }} 
-                          className="px-6 py-3 rounded-xl bg-gradient-to-r from-rose-500 to-red-500 text-white font-semibold hover:scale-105 transition-all duration-300 flex items-center gap-2 shadow-md"
+                          className="px-2 sm:px-6 py-2 sm:py-3 rounded-xl bg-gradient-to-r from-rose-500 to-red-500 text-white font-semibold text-[10px] sm:text-base hover:scale-105 transition-all duration-300 flex items-center justify-center gap-1 sm:gap-2 shadow-md"
                         >
-                          <Trash2 size={16} /> Delete
+                          <Trash2 size={12} className="sm:size-4" /> Delete
                         </button>
                       </div>
                     </div>
@@ -750,51 +729,52 @@ const downloads = allDownloads.filter((item) => {
           </div>
         )}
 
+        {/* Purchases Tab */}
         {activeTab === "purchases" && (
-          <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl border border-white/50 overflow-hidden p-6">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-12 h-12 bg-gradient-to-br from-violet-500 to-purple-500 rounded-xl flex items-center justify-center shadow-md">
-                <ShoppingBag size={20} className="text-white" />
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl border border-white/50 overflow-hidden p-3 sm:p-6">
+            <div className="flex items-center gap-2 sm:gap-3 mb-4 sm:mb-6">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-violet-500 to-purple-500 rounded-xl flex items-center justify-center shadow-md">
+                <ShoppingBag size={18} className="sm:size-5 text-white" />
               </div>
               <div>
-                <h2 className="text-2xl font-bold text-gray-800">My Purchases</h2>
-                <p className="text-gray-500 text-sm">Content you've bought</p>
+                <h2 className="text-lg sm:text-2xl font-bold text-gray-800">My Purchases</h2>
+                <p className="text-gray-500 text-[10px] sm:text-sm">Content you've bought</p>
               </div>
             </div>
 
             {purchases.length === 0 ? (
-              <div className="text-center py-20">
-                <div className="w-32 h-32 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-6 animate-float">
-                  <ShoppingBag size={56} className="text-gray-300" />
+              <div className="text-center py-12 sm:py-20">
+                <div className="w-24 h-24 sm:w-32 sm:h-32 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6 animate-float">
+                  <ShoppingBag size={44} className="sm:size-14 text-gray-300" />
                 </div>
-                <h3 className="text-2xl font-semibold text-gray-700 mb-3">No purchases yet</h3>
-                <p className="text-gray-400 mb-6">You haven't purchased any content yet.</p>
-                <button onClick={() => navigate('/bpharm')} className="inline-flex items-center gap-2 px-8 py-3 bg-gradient-to-r from-violet-600 to-purple-600 text-white rounded-xl font-semibold hover:scale-105 transition-all duration-300 shadow-lg">
-                  Browse Courses <ArrowRight size={18} />
+                <h3 className="text-lg sm:text-2xl font-semibold text-gray-700 mb-2 sm:mb-3">No purchases yet</h3>
+                <p className="text-gray-400 text-sm mb-4 sm:mb-6">You haven't purchased any content yet.</p>
+                <button onClick={() => navigate('/bpharm')} className="inline-flex items-center gap-2 px-6 sm:px-8 py-2.5 sm:py-3 bg-gradient-to-r from-violet-600 to-purple-600 text-white rounded-xl font-semibold text-sm sm:text-base hover:scale-105 transition-all duration-300 shadow-lg">
+                  Browse Courses <ArrowRight size={16} className="sm:size-4.5" />
                 </button>
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-3 sm:space-y-4">
                 {purchases.map((item, index) => (
-                  <div key={index} className="group bg-white rounded-xl p-5 border border-gray-100 hover:shadow-xl transition-all duration-500 hover:-translate-y-2">
-                    <div className="flex items-center justify-between flex-wrap gap-4">
-                      <div className="flex items-center gap-4">
-                        <div className={`w-14 h-14 rounded-xl flex items-center justify-center ${getProductLightColor(item.productType)} group-hover:scale-110 group-hover:rotate-12 transition-all duration-500 shadow-md`}>
+                  <div key={index} className="group bg-white rounded-xl p-3 sm:p-5 border border-gray-100 hover:shadow-xl transition-all duration-500 hover:-translate-y-1">
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
+                      <div className="flex items-center gap-3 sm:gap-4 w-full sm:w-auto">
+                        <div className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center ${getProductLightColor(item.productType)} group-hover:scale-110 group-hover:rotate-12 transition-all duration-500 shadow-md flex-shrink-0`}>
                           {getProductIcon(item.productType)}
                         </div>
-                        <div>
-                          <h4 className="font-bold text-gray-800 text-lg">{item.productTitle || 'Study Material'}</h4>
-                          <div className="flex items-center gap-3 mt-1 flex-wrap">
-                            <span className={`text-xs px-3 py-1 rounded-full ${getProductLightColor(item.productType)} font-medium`}>{getProductTypeName(item.productType)}</span>
-                            <span className="text-xs text-gray-400 flex items-center gap-1"><Calendar size={12} /> {new Date(item.purchasedAt).toLocaleDateString()}</span>
-                            <span className="text-xs px-2 py-1 rounded-full bg-amber-50 text-amber-700 flex items-center gap-1"><Clock size={12} /> {getCountdown(item).label}</span>
+                        <div className="min-w-0 flex-1">
+                          <h4 className="font-bold text-gray-800 text-sm sm:text-lg truncate">{item.productTitle || 'Study Material'}</h4>
+                          <div className="flex items-center gap-1.5 sm:gap-3 mt-1 flex-wrap">
+                            <span className={`text-[9px] sm:text-xs px-2 sm:px-3 py-0.5 sm:py-1 rounded-full ${getProductLightColor(item.productType)} font-medium`}>{getProductTypeName(item.productType)}</span>
+                            <span className="text-[9px] sm:text-xs text-gray-400 flex items-center gap-1"><Calendar size={10} className="sm:size-3" /> {new Date(item.purchasedAt).toLocaleDateString()}</span>
+                            <span className="text-[9px] sm:text-xs px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full bg-amber-50 text-amber-700 flex items-center gap-1"><Clock size={10} className="sm:size-3" /> {getCountdown(item).label}</span>
                           </div>
                         </div>
                       </div>
-                      <div className="flex gap-3">
-                        <p className="text-2xl font-bold bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent">₹{item.amount || 499}</p>
-                        <button onClick={() => handleViewFile(item)} className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold hover:scale-105 transition-all duration-300 flex items-center gap-2 shadow-lg">
-                          <Eye size={16} /> View Now
+                      <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto">
+                        <p className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent">₹{item.amount || 499}</p>
+                        <button onClick={() => handleViewFile(item)} className="px-3 sm:px-6 py-2 sm:py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold text-[10px] sm:text-base hover:scale-105 transition-all duration-300 flex items-center gap-1 sm:gap-2 shadow-lg">
+                          <Eye size={12} className="sm:size-4" /> View Now
                         </button>
                       </div>
                     </div>
@@ -805,58 +785,59 @@ const downloads = allDownloads.filter((item) => {
           </div>
         )}
 
+        {/* Settings Tab */}
         {activeTab === "settings" && (
-          <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl border border-white/50 overflow-hidden p-6">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-12 h-12 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-xl flex items-center justify-center shadow-md">
-                <Settings size={20} className="text-white" />
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl border border-white/50 overflow-hidden p-3 sm:p-6">
+            <div className="flex items-center gap-2 sm:gap-3 mb-4 sm:mb-6">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-xl flex items-center justify-center shadow-md">
+                <Settings size={18} className="sm:size-5 text-white" />
               </div>
               <div>
-                <h2 className="text-2xl font-bold text-gray-800">Account Settings</h2>
-                <p className="text-gray-500 text-sm">Manage your profile information</p>
+                <h2 className="text-lg sm:text-2xl font-bold text-gray-800">Account Settings</h2>
+                <p className="text-gray-500 text-[10px] sm:text-sm">Manage your profile information</p>
               </div>
             </div>
 
-            <div className="space-y-6">
-              <div className="bg-gradient-to-r from-gray-50 to-white rounded-xl p-6 border border-gray-100 hover:border-emerald-200 transition-all duration-500 hover:shadow-xl hover:-translate-y-1">
-                <div className="flex items-center justify-between flex-wrap gap-3 mb-5">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-xl flex items-center justify-center shadow-md"><User size={20} className="text-white" /></div>
-                    <div><h3 className="text-xl font-bold text-gray-800">Profile Information</h3><p className="text-gray-500 text-sm">Update your personal details</p></div>
+            <div className="space-y-4 sm:space-y-6">
+              <div className="bg-gradient-to-r from-gray-50 to-white rounded-xl p-3 sm:p-6 border border-gray-100 hover:border-emerald-200 transition-all duration-500 hover:shadow-xl hover:-translate-y-1">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5">
+                  <div className="flex items-center gap-2 sm:gap-3">
+                    <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-xl flex items-center justify-center shadow-md"><User size={18} className="sm:size-5 text-white" /></div>
+                    <div><h3 className="text-base sm:text-xl font-bold text-gray-800">Profile Information</h3><p className="text-gray-500 text-[10px] sm:text-sm">Update your personal details</p></div>
                   </div>
                   {!isEditing ? (
-                    <button onClick={() => setIsEditing(true)} className="flex items-center gap-2 px-5 py-2.5 bg-emerald-50 text-emerald-600 rounded-xl font-semibold hover:bg-emerald-100 transition-all duration-300 hover:scale-105"><Edit2 size={16} /> Edit Profile</button>
+                    <button onClick={() => setIsEditing(true)} className="flex items-center justify-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 bg-emerald-50 text-emerald-600 rounded-xl font-semibold text-xs sm:text-base hover:bg-emerald-100 transition-all duration-300 hover:scale-105 w-full sm:w-auto"><Edit2 size={14} className="sm:size-4" /> Edit Profile</button>
                   ) : (
-                    <div className="flex gap-2">
-                      <button onClick={() => { setIsEditing(false); setEditForm({ name: user.name, email: user.email }); }} className="px-5 py-2.5 bg-gray-200 text-gray-700 rounded-xl font-semibold hover:bg-gray-300 transition">Cancel</button>
-                      <button onClick={handleUpdateProfile} className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-semibold hover:scale-105 transition">Save Changes</button>
+                    <div className="flex gap-2 w-full sm:w-auto">
+                      <button onClick={() => { setIsEditing(false); setEditForm({ name: user.name, email: user.email }); }} className="flex-1 sm:flex-none px-3 sm:px-5 py-2 sm:py-2.5 bg-gray-200 text-gray-700 rounded-xl font-semibold text-xs sm:text-base hover:bg-gray-300 transition">Cancel</button>
+                      <button onClick={handleUpdateProfile} className="flex-1 sm:flex-none px-3 sm:px-5 py-2 sm:py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-semibold text-xs sm:text-base hover:scale-105 transition">Save</button>
                     </div>
                   )}
                 </div>
 
-                {updateSuccess && <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-sm flex items-center gap-2 animate-slideDown"><CheckCircle size={16} /> {updateSuccess}</div>}
-                {updateError && <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-sm flex items-center gap-2 animate-slideDown"><AlertCircle size={16} /> {updateError}</div>}
+                {updateSuccess && <div className="mb-3 sm:mb-4 p-2.5 sm:p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-xs sm:text-sm flex items-center gap-2 animate-slideDown"><CheckCircle size={14} className="sm:size-4" /> {updateSuccess}</div>}
+                {updateError && <div className="mb-3 sm:mb-4 p-2.5 sm:p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs sm:text-sm flex items-center gap-2 animate-slideDown"><AlertCircle size={14} className="sm:size-4" /> {updateError}</div>}
 
-                <div className="space-y-4">
-                  <div><label className="block text-sm font-semibold text-gray-700 mb-2">Full Name</label>
-                    {isEditing ? <input type="text" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full px-4 py-3 bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                    : <div className="flex items-center gap-3 px-4 py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><User size={18} className="text-emerald-500" /><span className="text-gray-800 font-medium">{user?.name}</span></div>}
+                <div className="space-y-3 sm:space-y-4">
+                  <div><label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 sm:mb-2">Full Name</label>
+                    {isEditing ? <input type="text" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-base" />
+                    : <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><User size={16} className="sm:size-4.5 text-emerald-500 flex-shrink-0" /><span className="text-gray-800 font-medium text-sm sm:text-base truncate">{user?.name}</span></div>}
                   </div>
-                  <div><label className="block text-sm font-semibold text-gray-700 mb-2">Email Address</label>
-                    {isEditing ? <input type="email" value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} className="w-full px-4 py-3 bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                    : <div className="flex items-center gap-3 px-4 py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><Mail size={18} className="text-emerald-500" /><span className="text-gray-800">{user?.email}</span></div>}
+                  <div><label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 sm:mb-2">Email Address</label>
+                    {isEditing ? <input type="email" value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-base" />
+                    : <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><Mail size={16} className="sm:size-4.5 text-emerald-500 flex-shrink-0" /><span className="text-gray-800 text-sm sm:text-base truncate">{user?.email}</span></div>}
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div><label className="block text-sm font-semibold text-gray-700 mb-2">Member Since</label><div className="flex items-center gap-3 px-4 py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><Calendar size={18} className="text-emerald-500" /><span className="text-gray-700">{formatDate(user?.createdAt)}</span></div></div>
-                    <div><label className="block text-sm font-semibold text-gray-700 mb-2">Last Login</label><div className="flex items-center gap-3 px-4 py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><Clock size={18} className="text-emerald-500" /><span className="text-gray-700">{formatRelativeTime(user?.lastLogin)}</span></div></div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div><label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 sm:mb-2">Member Since</label><div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><Calendar size={16} className="sm:size-4.5 text-emerald-500 flex-shrink-0" /><span className="text-gray-700 text-sm sm:text-base truncate">{formatDate(user?.createdAt)}</span></div></div>
+                    <div><label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 sm:mb-2">Last Login</label><div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3 bg-white rounded-xl border border-gray-100 shadow-sm"><Clock size={16} className="sm:size-4.5 text-emerald-500 flex-shrink-0" /><span className="text-gray-700 text-sm sm:text-base truncate">{formatRelativeTime(user?.lastLogin)}</span></div></div>
                   </div>
                 </div>
               </div>
 
-              <div className="bg-gradient-to-r from-gray-50 to-white rounded-xl p-6 border border-gray-100 hover:border-emerald-200 transition-all duration-500 hover:shadow-xl hover:-translate-y-1">
-                <div className="flex items-center justify-between flex-wrap gap-3">
-                  <div className="flex items-center gap-3"><div className="w-12 h-12 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-xl flex items-center justify-center shadow-md"><Lock size={20} className="text-white" /></div><div><h3 className="text-xl font-bold text-gray-800">Security</h3><p className="text-gray-500 text-sm">Update your password and security settings</p></div></div>
-                  <button onClick={() => setShowPasswordModal(true)} className="px-5 py-2.5 bg-white text-gray-700 rounded-xl font-semibold hover:bg-gray-100 transition-all duration-300 border border-gray-200 hover:scale-105 shadow-sm">Change Password</button>
+              <div className="bg-gradient-to-r from-gray-50 to-white rounded-xl p-3 sm:p-6 border border-gray-100 hover:border-emerald-200 transition-all duration-500 hover:shadow-xl hover:-translate-y-1">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 sm:gap-3"><div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-xl flex items-center justify-center shadow-md"><Lock size={18} className="sm:size-5 text-white" /></div><div><h3 className="text-base sm:text-xl font-bold text-gray-800">Security</h3><p className="text-gray-500 text-[10px] sm:text-sm">Update your password and security settings</p></div></div>
+                  <button onClick={() => setShowPasswordModal(true)} className="w-full sm:w-auto px-3 sm:px-5 py-2 sm:py-2.5 bg-white text-gray-700 rounded-xl font-semibold text-xs sm:text-base hover:bg-gray-100 transition-all duration-300 border border-gray-200 hover:scale-105 shadow-sm">Change Password</button>
                 </div>
               </div>
             </div>
@@ -864,27 +845,27 @@ const downloads = allDownloads.filter((item) => {
         )}
       </div>
 
-      {/* ========== FILE VIEWER - MOBILE RESPONSIVE ========== */}
+      {/* File Viewer — full screen on mobile */}
       {showViewer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 animate-fadeIn">
           <div className="absolute inset-0 bg-black/80 backdrop-blur-md" onClick={closeViewer}></div>
-          <div className="relative bg-white rounded-2xl w-full max-w-6xl h-[95vh] sm:h-[90vh] shadow-2xl animate-scaleIn overflow-hidden flex flex-col">
-            <div className="flex items-center justify-between p-3 sm:p-4 border-b bg-gradient-to-r from-gray-50 to-white flex-wrap gap-2">
-              <div className="flex items-center gap-2 sm:gap-3">
-                <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-lg flex items-center justify-center">
+          <div className="relative bg-white rounded-none sm:rounded-2xl w-full max-w-6xl h-full sm:h-[90vh] shadow-2xl animate-scaleIn overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between p-2.5 sm:p-4 border-b bg-gradient-to-r from-gray-50 to-white flex-wrap gap-2">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-lg flex items-center justify-center flex-shrink-0">
                   {viewingFile && getProductIcon(viewingFile.productType)}
                 </div>
-                <div>
-                  <h3 className="font-bold text-gray-800 text-sm sm:text-base">{viewingFile?.productTitle || 'File Preview'}</h3>
-                  <p className="text-xs text-gray-500">{getProductTypeName(viewingFile?.productType)}</p>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-gray-800 text-xs sm:text-base truncate">{viewingFile?.productTitle || 'File Preview'}</h3>
+                  <p className="text-[10px] sm:text-xs text-gray-500">{getProductTypeName(viewingFile?.productType)}</p>
                 </div>
               </div>
               <div className="flex gap-1 sm:gap-2">
                 <button onClick={toggleFullscreen} className="p-1.5 sm:p-2 rounded-lg hover:bg-gray-100 transition-all">
-                  {isFullscreen ? <Minimize2 size={18} className="sm:w-5 sm:h-5" /> : <Maximize2 size={18} className="sm:w-5 sm:h-5" />}
+                  {isFullscreen ? <Minimize2 size={16} className="sm:size-5" /> : <Maximize2 size={16} className="sm:size-5" />}
                 </button>
                 <button onClick={closeViewer} className="p-1.5 sm:p-2 rounded-lg hover:bg-gray-100 transition-all">
-                  <XCircle size={18} className="sm:w-5 sm:h-5" />
+                  <XCircle size={16} className="sm:size-5" />
                 </button>
               </div>
             </div>
@@ -924,37 +905,38 @@ const downloads = allDownloads.filter((item) => {
         </div>
       )}
 
+      {/* Delete confirm */}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-fadeIn">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={() => setShowDeleteConfirm(false)}></div>
-          <div className="relative bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl animate-scaleIn border border-gray-100">
-            <div className="absolute top-0 right-0 w-48 h-48 bg-gradient-to-br from-rose-100 to-red-100 rounded-bl-full opacity-60"></div>
-            <div className="relative flex items-center gap-3 mb-5">
-              <div className="w-12 h-12 bg-gradient-to-br from-rose-500 to-red-500 rounded-xl flex items-center justify-center shadow-md">
-                <Trash2 size={20} className="text-white" />
+          <div className="relative bg-white rounded-2xl w-full max-w-md p-4 sm:p-6 shadow-2xl animate-scaleIn border border-gray-100">
+            <div className="absolute top-0 right-0 w-32 sm:w-48 h-32 sm:h-48 bg-gradient-to-br from-rose-100 to-red-100 rounded-bl-full opacity-60"></div>
+            <div className="relative flex items-center gap-2 sm:gap-3 mb-4 sm:mb-5">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-rose-500 to-red-500 rounded-xl flex items-center justify-center shadow-md">
+                <Trash2 size={18} className="sm:size-5 text-white" />
               </div>
               <div>
-                <h3 className="text-2xl font-bold text-black">Delete Download Record</h3>
-                <p className="text-gray-600 text-sm">Are you sure you want to delete this?</p>
+                <h3 className="text-lg sm:text-2xl font-bold text-black">Delete Record</h3>
+                <p className="text-gray-600 text-[10px] sm:text-sm">Are you sure?</p>
               </div>
             </div>
-            <p className="text-gray-700 mb-6">
+            <p className="text-gray-700 text-xs sm:text-base mb-4 sm:mb-6">
               This will only remove the download record from your history. 
               The file will still be available for download from the store.
             </p>
-            <div className="flex gap-3">
+            <div className="flex gap-2 sm:gap-3">
               <button 
                 onClick={() => {
                   setShowDeleteConfirm(false);
                   setItemToDelete(null);
                 }} 
-                className="flex-1 px-4 py-2.5 border border-gray-300 rounded-xl hover:bg-gray-100 transition-all duration-300 font-semibold text-gray-800"
+                className="flex-1 px-3 sm:px-4 py-2 sm:py-2.5 border border-gray-300 rounded-xl hover:bg-gray-100 transition-all duration-300 font-semibold text-xs sm:text-base text-gray-800"
               >
                 Cancel
               </button>
               <button 
                 onClick={handleDeleteDownload} 
-                className="flex-1 px-4 py-2.5 bg-gradient-to-r from-rose-600 to-red-600 text-white rounded-xl hover:from-rose-700 hover:to-red-700 transition-all duration-300 font-semibold shadow-md hover:scale-105"
+                className="flex-1 px-3 sm:px-4 py-2 sm:py-2.5 bg-gradient-to-r from-rose-600 to-red-600 text-white rounded-xl hover:from-rose-700 hover:to-red-700 transition-all duration-300 font-semibold text-xs sm:text-base shadow-md hover:scale-105"
               >
                 Yes, Delete
               </button>
@@ -963,22 +945,23 @@ const downloads = allDownloads.filter((item) => {
         </div>
       )}
 
+      {/* Password modal */}
       {showPasswordModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-fadeIn">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={() => setShowPasswordModal(false)}></div>
-          <div className="relative bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl animate-scaleIn border border-gray-100">
-            <div className="absolute top-0 right-0 w-48 h-48 bg-gradient-to-br from-emerald-100 to-teal-100 rounded-bl-full opacity-60"></div>
-            <div className="relative flex items-center gap-3 mb-5"><div className="w-12 h-12 bg-gradient-to-br from-emerald-600 to-teal-600 rounded-xl flex items-center justify-center shadow-md"><Key size={20} className="text-white" /></div><div><h3 className="text-2xl font-bold text-black">Change Password</h3><p className="text-gray-600 text-sm">Update your security credentials</p></div></div>
-            {passwordSuccess && <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-sm flex items-center gap-2 animate-slideDown"><CheckCircle size={16} /> {passwordSuccess}</div>}
-            {passwordError && <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-sm flex items-center gap-2 animate-slideDown"><AlertCircle size={16} /> {passwordError}</div>}
-            <div className="space-y-4">
-              <div><label className="block text-sm font-semibold text-gray-700 mb-2">Current Password</label><input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="Enter current password" /></div>
-              <div><label className="block text-sm font-semibold text-gray-700 mb-2">New Password</label><input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="Enter new password (min 6 chars)" /></div>
-              <div><label className="block text-sm font-semibold text-gray-700 mb-2">Confirm New Password</label><input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="Confirm new password" /></div>
+          <div className="relative bg-white rounded-2xl w-full max-w-md p-4 sm:p-6 shadow-2xl animate-scaleIn border border-gray-100">
+            <div className="absolute top-0 right-0 w-32 sm:w-48 h-32 sm:h-48 bg-gradient-to-br from-emerald-100 to-teal-100 rounded-bl-full opacity-60"></div>
+            <div className="relative flex items-center gap-2 sm:gap-3 mb-4 sm:mb-5"><div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-emerald-600 to-teal-600 rounded-xl flex items-center justify-center shadow-md"><Key size={18} className="sm:size-5 text-white" /></div><div><h3 className="text-lg sm:text-2xl font-bold text-black">Change Password</h3><p className="text-gray-600 text-[10px] sm:text-sm">Update your security credentials</p></div></div>
+            {passwordSuccess && <div className="mb-3 sm:mb-4 p-2.5 sm:p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-xs sm:text-sm flex items-center gap-2 animate-slideDown"><CheckCircle size={14} className="sm:size-4" /> {passwordSuccess}</div>}
+            {passwordError && <div className="mb-3 sm:mb-4 p-2.5 sm:p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs sm:text-sm flex items-center gap-2 animate-slideDown"><AlertCircle size={14} className="sm:size-4" /> {passwordError}</div>}
+            <div className="space-y-3 sm:space-y-4">
+              <div><label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 sm:mb-2">Current Password</label><input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-base" placeholder="Enter current password" /></div>
+              <div><label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 sm:mb-2">New Password</label><input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-base" placeholder="Enter new password (min 6 chars)" /></div>
+              <div><label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 sm:mb-2">Confirm New Password</label><input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full px-3 sm:px-4 py-2.5 sm:py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-base" placeholder="Confirm new password" /></div>
             </div>
-            <div className="flex gap-3 mt-6">
-              <button onClick={() => { setShowPasswordModal(false); setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); setPasswordError(""); }} className="flex-1 px-4 py-2.5 border border-gray-300 rounded-xl hover:bg-gray-100 transition-all duration-300 font-semibold text-gray-800">Cancel</button>
-              <button onClick={handleChangePassword} className="flex-1 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl hover:from-emerald-700 hover:to-teal-700 transition-all duration-300 font-semibold shadow-md hover:scale-105">Update Password</button>
+            <div className="flex gap-2 sm:gap-3 mt-4 sm:mt-6">
+              <button onClick={() => { setShowPasswordModal(false); setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); setPasswordError(""); }} className="flex-1 px-3 sm:px-4 py-2 sm:py-2.5 border border-gray-300 rounded-xl hover:bg-gray-100 transition-all duration-300 font-semibold text-xs sm:text-base text-gray-800">Cancel</button>
+              <button onClick={handleChangePassword} className="flex-1 px-3 sm:px-4 py-2 sm:py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl hover:from-emerald-700 hover:to-teal-700 transition-all duration-300 font-semibold text-xs sm:text-base shadow-md hover:scale-105">Update</button>
             </div>
           </div>
         </div>

@@ -394,9 +394,6 @@ const DPharm = () => {
             String(item.language).trim().toLowerCase() ===
               String(selectedLanguage).trim().toLowerCase();
 
-          // Normalize year formats from older/admin uploads:
-          // 1, "1", "1st Year", "Year 1", "First Year" => 1
-          // 2, "2", "2nd Year", "Year 2", "Second Year" => 2
           const normalizeYear = (value) => {
             if (value == null || String(value).trim() === "") return null;
             const raw = String(value).trim().toLowerCase();
@@ -462,14 +459,11 @@ const DPharm = () => {
 
   // ========== ✅ HISTORY SYNC: push state on step change ==========
   useEffect(() => {
-    // Skip push if this change came from popstate (browser back)
     if (isPopStateRef.current) {
       isPopStateRef.current = false;
       return;
     }
-
     if (currentStep > 1) {
-      // Push a new history entry for each forward navigation
       window.history.pushState(
         { dpharmStep: currentStep },
         "",
@@ -485,7 +479,6 @@ const DPharm = () => {
       if (step > 1) {
         isPopStateRef.current = true;
 
-        // Step-by-step back logic (same as goBack)
         if (step === 2) {
           setCurrentStep(1);
           setSelectedCategory(null);
@@ -504,14 +497,12 @@ const DPharm = () => {
           setContentLoading(false);
         }
 
-        // Push state back so user stays in page
         window.history.pushState(
           { dpharmStep: step - 1 },
           "",
           window.location.href
         );
       }
-      // If step === 1, let browser go back naturally (exit page)
     };
 
     window.addEventListener("popstate", handlePopState);
@@ -550,8 +541,6 @@ const DPharm = () => {
     setContentLoading(false);
   };
 
-  // Year selection is the payment gate. Do not move to Subject/Preview
-  // until this exact Year + Language + Category is free or purchased.
   const handleYearClick = async (year) => {
     if (loading || pricingLoading) return;
 
@@ -569,7 +558,6 @@ const DPharm = () => {
     const pricing = getYearPricing(year);
     const isFree = pricing?.accessType === "free" || (pricing && Number(pricing.price || 0) <= 0);
 
-    // Free content should open directly; it must not require login or Razorpay.
     if (isFree) {
       setUnlockedYears((previous) => previous.includes(Number(year)) ? previous : [...previous, Number(year)]);
       setCurrentStep(4);
@@ -584,8 +572,6 @@ const DPharm = () => {
         return;
       }
 
-      // First recover an earlier captured payment for this exact year/category/language.
-      // Only open a new Razorpay checkout when no captured payment exists.
       const recovered = await tryRecoverDPharmPayment(scope);
       if (recovered) {
         toast.success("Previous successful payment recovered. Year unlocked!");
@@ -593,7 +579,6 @@ const DPharm = () => {
         return;
       }
 
-      // Razorpay opens ONLY from the Select Year card.
       await handlePremiumPurchase(() => setCurrentStep(4), scope);
     } catch (error) {
       console.error("D.Pharm year access check error:", error);
@@ -606,9 +591,6 @@ const DPharm = () => {
     }
   };
 
-  // Navbar deep-links: open the requested category/language/year selection flow.
-  // A year link preselects category + language, then invokes the same year
-  // selection handler after pricing loads so the existing payment/access gate runs.
   useEffect(() => {
     const state = location.state;
     if (state?.course !== "D.Pharm" || !state.category) return;
@@ -623,7 +605,6 @@ const DPharm = () => {
     const requestedYear = Number(state.year);
     const hasRequestedYear = validLanguage && [1, 2].includes(requestedYear);
 
-    // Reset any previous request before applying this Navbar deep-link.
     setPendingNavbarYear(null);
     setPricingReadyKey("");
     setYearPricing([]);
@@ -637,13 +618,10 @@ const DPharm = () => {
     setContentLoading(false);
     setCurrentStep(validLanguage ? 3 : 2);
 
-    // Queue the requested year. The pricing effect below will invoke the
-    // same handleYearClick() used by the on-page year cards after pricing loads.
     if (hasRequestedYear) {
       setPendingNavbarYear(requestedYear);
     }
 
-    // Clear the navigation payload so revisiting the page does not replay it.
     navigate(location.pathname, { replace: true, state: null });
   }, [location.key]);
 
@@ -684,7 +662,6 @@ const DPharm = () => {
     fetchUnitContent({ category, language, year, subject, force: false });
   };
 
-  // ✅ goBack — used by in-page Back button
   const goBack = () => {
     if (currentStep === 2) {
       setCurrentStep(1);
@@ -716,7 +693,7 @@ const DPharm = () => {
     setDirectFiles([]);
   };
 
-  // ========== STYLES (same as before) ==========
+  // ========== STYLES ==========
   useEffect(() => {
     const styleSheet = document.createElement("style");
     styleSheet.textContent = `
@@ -777,9 +754,14 @@ const DPharm = () => {
 
       .glass-effect { background: rgba(255,255,255,0.7); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 
+      /* ✅ MOBILE VIEW FIX: 3 CARDS PER ROW */
       @media (max-width: 768px) {
-        .subject-grid { grid-template-columns: 1fr; }
-        .unit-grid { grid-template-columns: 1fr; }
+        .subject-grid { grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+        .unit-grid { grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+      }
+      @media (max-width: 480px) {
+        .subject-grid { grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+        .unit-grid { grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
       }
     `;
     document.head.appendChild(styleSheet);
@@ -831,8 +813,6 @@ const DPharm = () => {
     localStorage.getItem("userToken") ||
     localStorage.getItem("authToken");
 
-  // Keep this key format in sync with Admin > Manage Prices > makeContentKey.
-  // Example: d.pharm|notes|1|hindi
   const getDPharmContentKey = (overrides = {}) => {
     const category = overrides.category ?? selectedCategory;
     const year = overrides.year ?? selectedYear;
@@ -851,8 +831,6 @@ const DPharm = () => {
     contentKey: getDPharmContentKey(overrides),
   });
 
-  // Fetch admin-managed prices for the selected D.Pharm category + language.
-  // The contentKey is shared with Admin > Manage Prices and payment creation.
   useEffect(() => {
     let cancelled = false;
 
@@ -907,8 +885,6 @@ const DPharm = () => {
     return yearPricing.find((entry) => String(entry?.contentKey || "").trim().toLowerCase() === key);
   };
 
-  // If Navbar supplied a year, run the same year-card handler only after
-  // the correct category/language pricing has loaded. This preserves Razorpay.
   useEffect(() => {
     if (
       !pendingNavbarYear ||
@@ -923,8 +899,6 @@ const DPharm = () => {
     handleYearClick(year);
   }, [pendingNavbarYear, pricingLoading, pricingReadyKey, selectedCategory, selectedLanguage]);
 
-  // Show the real access state for each year/category/language.
-  // Notes retain their existing contentKey and payment behavior.
   useEffect(() => {
     let cancelled = false;
     const loadYearAccess = async () => {
@@ -1015,7 +989,6 @@ const DPharm = () => {
       );
       return Boolean(response.data?.hasAccess);
     } catch (error) {
-      // No pending/captured order is normal for a first-time purchase.
       if ([404, 409].includes(error.response?.status)) return false;
       throw error;
     }
@@ -1127,120 +1100,115 @@ const DPharm = () => {
     }
   };
 
-  
-const handleView = async (item) => {
-  if (!item?._id || !/^[a-fA-F0-9]{24}$/.test(String(item._id))) {
-    toast.error("Invalid document ID");
-    return;
-  }
-
-  const token = getToken();
-  if (!token) {
-    toast.error("Please login first.");
-    navigate("/login", { state: { from: location.pathname } });
-    return;
-  }
-
-  // Open synchronously in the click event; browsers may block window.open
-  // if it is called only after asynchronous access checks/network requests.
-  const previewWindow = window.open("about:blank", "_blank");
-  if (!previewWindow) {
-    toast.error("Please allow popups to preview the PDF");
-    return;
-  }
-
-  try {
-    // Preview never starts a payment. Payment is initiated only by Select Year.
-    const hasAccess = await checkDPharmAccess();
-    if (!hasAccess) {
-      previewWindow.close();
-      toast.error("Pehle Select Year par payment complete karo.");
+  const handleView = async (item) => {
+    if (!item?._id || !/^[a-fA-F0-9]{24}$/.test(String(item._id))) {
+      toast.error("Invalid document ID");
       return;
     }
 
-    const response = await axios.get(
-      `${API_BASE}/api/admin/public/preview/note/${item._id}`,
-      {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf" },
-        responseType: "blob",
-      }
-    );
-
-    const contentType = String(response.headers["content-type"] || "").toLowerCase();
-    if (!contentType.includes("pdf")) {
-      previewWindow.close();
-      throw new Error("Valid PDF response nahi mila.");
-    }
-
-    const pdfBlob = new Blob([response.data], { type: "application/pdf" });
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    previewWindow.location.href = pdfUrl;
-    setTimeout(() => URL.revokeObjectURL(pdfUrl), 5 * 60 * 1000);
-  } catch (error) {
-    if (previewWindow && !previewWindow.closed) previewWindow.close();
-    console.error("D.Pharm preview error:", error);
-    toast.error(
-      error.response?.status === 401
-        ? "Session expired. Please login again."
-        : error.response?.status === 403
-          ? "Payment required for this content."
-          : error.message || "PDF preview failed."
-    );
-  }
-};
-
-const handleDownload = async (item) => {
-  if (!item?._id || !/^[a-fA-F0-9]{24}$/.test(String(item._id))) {
-    toast.error("Invalid document ID");
-    return;
-  }
-
-  const token = getToken();
-  if (!token) {
-    toast.error("Please login first.");
-    navigate("/login", { state: { from: location.pathname } });
-    return;
-  }
-
-  try {
-    // Download also never launches Razorpay; it requires prior year access.
-    const hasAccess = await checkDPharmAccess();
-    if (!hasAccess) {
-      toast.error("Pehle Select Year par payment complete karo.");
+    const token = getToken();
+    if (!token) {
+      toast.error("Please login first.");
+      navigate("/login", { state: { from: location.pathname } });
       return;
     }
 
-    const response = await axios.get(
-      `${API_BASE}/api/admin/public/download/note/${item._id}`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        responseType: "blob",
-      }
-    );
+    const previewWindow = window.open("about:blank", "_blank");
+    if (!previewWindow) {
+      toast.error("Please allow popups to preview the PDF");
+      return;
+    }
 
-    const fileBlob = new Blob([response.data], {
-      type: response.headers["content-type"] || "application/pdf",
-    });
-    const fileUrl = URL.createObjectURL(fileBlob);
-    const anchor = document.createElement("a");
-    anchor.href = fileUrl;
-    anchor.download = item.fileName || `${item.title || "DPharm-Notes"}.pdf`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(fileUrl), 30000);
-    toast.success("Download started!");
-  } catch (error) {
-    console.error("D.Pharm download error:", error);
-    toast.error(
-      error.response?.status === 401
-        ? "Session expired. Please login again."
-        : error.response?.status === 403
-          ? "Payment required for this content."
-          : error.response?.data?.message || "Download failed. Please try again."
-    );
-  }
-};
+    try {
+      const hasAccess = await checkDPharmAccess();
+      if (!hasAccess) {
+        previewWindow.close();
+        toast.error("Pehle Select Year par payment complete karo.");
+        return;
+      }
+
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/preview/note/${item._id}`,
+        {
+          headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf" },
+          responseType: "blob",
+        }
+      );
+
+      const contentType = String(response.headers["content-type"] || "").toLowerCase();
+      if (!contentType.includes("pdf")) {
+        previewWindow.close();
+        throw new Error("Valid PDF response nahi mila.");
+      }
+
+      const pdfBlob = new Blob([response.data], { type: "application/pdf" });
+      const pdfUrl = URL.createObjectURL(pdfBlob);
+      previewWindow.location.href = pdfUrl;
+      setTimeout(() => URL.revokeObjectURL(pdfUrl), 5 * 60 * 1000);
+    } catch (error) {
+      if (previewWindow && !previewWindow.closed) previewWindow.close();
+      console.error("D.Pharm preview error:", error);
+      toast.error(
+        error.response?.status === 401
+          ? "Session expired. Please login again."
+          : error.response?.status === 403
+            ? "Payment required for this content."
+            : error.message || "PDF preview failed."
+      );
+    }
+  };
+
+  const handleDownload = async (item) => {
+    if (!item?._id || !/^[a-fA-F0-9]{24}$/.test(String(item._id))) {
+      toast.error("Invalid document ID");
+      return;
+    }
+
+    const token = getToken();
+    if (!token) {
+      toast.error("Please login first.");
+      navigate("/login", { state: { from: location.pathname } });
+      return;
+    }
+
+    try {
+      const hasAccess = await checkDPharmAccess();
+      if (!hasAccess) {
+        toast.error("Pehle Select Year par payment complete karo.");
+        return;
+      }
+
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/download/note/${item._id}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          responseType: "blob",
+        }
+      );
+
+      const fileBlob = new Blob([response.data], {
+        type: response.headers["content-type"] || "application/pdf",
+      });
+      const fileUrl = URL.createObjectURL(fileBlob);
+      const anchor = document.createElement("a");
+      anchor.href = fileUrl;
+      anchor.download = item.fileName || `${item.title || "DPharm-Notes"}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(fileUrl), 30000);
+      toast.success("Download started!");
+    } catch (error) {
+      console.error("D.Pharm download error:", error);
+      toast.error(
+        error.response?.status === 401
+          ? "Session expired. Please login again."
+          : error.response?.status === 403
+            ? "Payment required for this content."
+            : error.response?.data?.message || "Download failed. Please try again."
+      );
+    }
+  };
 
   // ========== RENDER CATEGORY STEP ==========
   const renderCategoryStep = () => {
@@ -1433,7 +1401,7 @@ const handleDownload = async (item) => {
               <Icon className="text-white" size={18} />
             </div>
             <span className="font-['Space_Grotesk'] font-bold text-gray-800 text-lg">{categoryLabel}</span>
-            {selectedLanguage && true && (
+            {selectedLanguage && (
               <>
                 <span className="text-gray-300">|</span>
                 <span className="font-['Space_Grotesk'] font-bold text-gray-800">{selectedLanguage}</span>
@@ -1458,7 +1426,7 @@ const handleDownload = async (item) => {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-6 max-w-2xl mx-auto">
+        <div className="grid grid-cols-3 gap-3 max-w-2xl mx-auto">
           {years.map((year, index) => {
             const colors = yearColors[index];
             const cardId = `year-${year}`;
@@ -1481,7 +1449,7 @@ const handleDownload = async (item) => {
                 ></div>
 
                 <div
-                  className={`relative rounded-2xl p-8 text-center transition-all duration-500 overflow-hidden premium-card ${delay} bg-gradient-to-br ${colors.bg} border-2 ${colors.border} shadow-xl`}
+                  className={`relative rounded-2xl p-3 sm:p-8 text-center transition-all duration-500 overflow-hidden premium-card ${delay} bg-gradient-to-br ${colors.bg} border-2 ${colors.border} shadow-xl`}
                   style={{ boxShadow: `0 8px 32px ${colors.glow}, inset 0 1px 0 rgba(255,255,255,0.9), inset 0 -1px 0 rgba(0,0,0,0.05)` }}
                 >
                   <div
@@ -1510,41 +1478,36 @@ const handleDownload = async (item) => {
                   </div>
 
                   <div className="relative z-10">
-                    <div className={`text-6xl sm:text-7xl font-['Space_Grotesk'] font-extrabold gradient-text bg-gradient-to-r ${colors.gradient} bg-clip-text text-transparent leading-none number-glow`}>
+                    <div className={`text-4xl sm:text-7xl font-['Space_Grotesk'] font-extrabold gradient-text bg-gradient-to-r ${colors.gradient} bg-clip-text text-transparent leading-none number-glow`}>
                       {year}
                     </div>
-                    <div className="text-sm font-['Inter'] font-semibold uppercase tracking-widest mt-2 text-gray-500 group-hover:text-gray-700">
+                    <div className="text-[10px] sm:text-sm font-['Inter'] font-semibold uppercase tracking-widest mt-1 sm:mt-2 text-gray-500 group-hover:text-gray-700">
                       {year === 1 ? "1st Year" : "2nd Year"}
                     </div>
 
-                    <div className={`mt-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-full ${isUnlocked ? "bg-gradient-to-r from-emerald-500 to-teal-500 shadow-emerald-200/50" : "bg-gradient-to-r from-slate-600 to-gray-700 shadow-gray-300/50"} text-white text-xs font-['Inter'] font-bold shadow-lg status-pulse`}>
-                      {isUnlocked ? <><CheckCircle size={12} />Open</> : <><Lock size={12} />Locked · Unlock</>}
+                    <div className={`mt-2 sm:mt-3 inline-flex items-center gap-1 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full ${isUnlocked ? "bg-gradient-to-r from-emerald-500 to-teal-500 shadow-emerald-200/50" : "bg-gradient-to-r from-slate-600 to-gray-700 shadow-gray-300/50"} text-white text-[9px] sm:text-xs font-['Inter'] font-bold shadow-lg status-pulse`}>
+                      {isUnlocked ? <><CheckCircle size={10} className="sm:size-3" />Open</> : <><Lock size={10} className="sm:size-3" />Locked</>}
                     </div>
 
-                    <div className="mt-3 min-h-[42px] flex flex-col items-center justify-center gap-1">
+                    <div className="mt-2 sm:mt-3 min-h-[32px] sm:min-h-[42px] flex flex-col items-center justify-center gap-0.5">
                       {pricingLoading ? (
-                        <span className="text-xs font-semibold text-gray-500">Loading price...</span>
+                        <span className="text-[9px] sm:text-xs font-semibold text-gray-500">Loading...</span>
                       ) : isFree ? (
-                        <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-bold text-emerald-700">FREE</span>
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] sm:text-sm font-bold text-emerald-700">FREE</span>
                       ) : hasPaidPrice ? (
                         <>
-                          {discount > 0 && <span className="text-xs text-gray-400 line-through">₹{basePrice.toLocaleString("en-IN")}</span>}
-                          <span className="text-xl font-extrabold text-gray-800">₹{finalPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
-                          {discount > 0 && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{discount}% OFF</span>}
-                          {isUnlocked && <span className="text-[10px] font-bold text-emerald-700">Already unlocked</span>}
+                          {discount > 0 && <span className="text-[9px] sm:text-xs text-gray-400 line-through">₹{basePrice.toLocaleString("en-IN")}</span>}
+                          <span className="text-sm sm:text-xl font-extrabold text-gray-800">₹{finalPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
+                          {discount > 0 && <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[8px] sm:text-[10px] font-bold text-emerald-700">{discount}% OFF</span>}
+                          {isUnlocked && <span className="text-[8px] sm:text-[10px] font-bold text-emerald-700">Unlocked</span>}
                         </>
                       ) : (
-                        <span className="text-xs font-semibold text-amber-700">Price not set</span>
+                        <span className="text-[9px] sm:text-xs font-semibold text-amber-700">Not set</span>
                       )}
                     </div>
 
-                    <div className={`mt-3 h-0.5 w-16 bg-gradient-to-r ${colors.gradient} mx-auto rounded-full transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-center`}></div>
-                    <div className="mt-3 text-sm font-['Inter'] font-medium text-gray-400">{DPHARM_SUBJECTS[year]?.length || 0} Subjects</div>
-                    <div className="mt-1 flex items-center justify-center gap-1">
-                      <div className={`w-1 h-1 rounded-full ${isUnlocked ? "bg-emerald-400 animate-pulse" : "bg-gray-400"}`}></div>
-                      <span className={`text-xs font-['Inter'] font-medium ${isUnlocked ? "text-emerald-500" : "text-gray-500"}`}>{isUnlocked ? "Available" : "Payment required"}</span>
-                      <div className={`w-1 h-1 rounded-full ${isUnlocked ? "bg-emerald-400 animate-pulse" : "bg-gray-400"}`}></div>
-                    </div>
+                    <div className={`mt-2 sm:mt-3 h-0.5 w-8 sm:w-16 bg-gradient-to-r ${colors.gradient} mx-auto rounded-full transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-center`}></div>
+                    <div className="mt-1 sm:mt-3 text-[9px] sm:text-sm font-['Inter'] font-medium text-gray-400">{DPHARM_SUBJECTS[year]?.length || 0} Sub</div>
                   </div>
                 </div>
               </div>
@@ -1574,7 +1537,7 @@ const handleDownload = async (item) => {
           <div className="flex items-center gap-3 glass-effect rounded-2xl px-5 py-3 shadow-lg border border-white/50 flex-wrap">
             <span className="text-gray-500 text-sm font-['Inter'] font-medium">Category:</span>
             <span className="font-['Space_Grotesk'] font-bold text-gray-800">{categoryLabel}</span>
-            {selectedLanguage && true && (
+            {selectedLanguage && (
               <>
                 <span className="text-gray-300">|</span>
                 <span className="text-gray-500 text-sm font-['Inter'] font-medium">Language:</span>
@@ -1603,7 +1566,8 @@ const handleDownload = async (item) => {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 max-w-5xl mx-auto">
+        {/* ✅ FIXED GRID FOR MOBILE: 3 CARDS */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-6 max-w-5xl mx-auto">
           {subjects.map((subject, index) => {
             const colors = subjectColors[index % subjectColors.length];
             const iconData = subjectIcons[index % subjectIcons.length];
@@ -1617,7 +1581,7 @@ const handleDownload = async (item) => {
                 className="group relative cursor-pointer animate-pop"
                 style={{ animationDelay: `${index * 0.06}s` }}
                 onMouseEnter={() => setHoveredCard(cardId)}
-                onMouseLeave={() => setHoveredCard(null)}
+                onMouseLeave={() => handleCardMouseLeave(cardId)}
                 onMouseMove={(e) => handleCardMouseMove(cardId, e)}
               >
                 <div
@@ -1627,7 +1591,7 @@ const handleDownload = async (item) => {
                   }}
                 ></div>
 
-                <div className={`relative bg-gradient-to-br ${colors.bg} rounded-2xl p-6 transition-all duration-500 border-2 border-white/80 hover:border-transparent hover:shadow-2xl hover:-translate-y-3 overflow-hidden group`}>
+                <div className={`relative bg-gradient-to-br ${colors.bg} rounded-xl sm:rounded-2xl p-3 sm:p-6 transition-all duration-500 border-2 border-white/80 hover:border-transparent hover:shadow-2xl hover:-translate-y-3 overflow-hidden flex flex-col h-full group`}>
                   <div className="absolute -inset-0.5 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-700">
                     <div
                       className="absolute inset-0 rounded-2xl"
@@ -1640,34 +1604,22 @@ const handleDownload = async (item) => {
 
                   <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000"></div>
 
-                  <div className="relative z-10">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${iconData.color} flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-all duration-300 shadow-md`}>
-                          <Icon className={`${iconData.textColor}`} size={22} />
-                        </div>
-                        <div className="text-base sm:text-lg font-['Space_Grotesk'] font-extrabold bg-gradient-to-r from-gray-800 to-gray-900 bg-clip-text text-transparent leading-tight">
-                          {subject}
-                        </div>
+                  <div className="relative z-10 flex flex-col flex-grow">
+                    <div className="flex flex-col items-start gap-2 mb-2">
+                      <div className={`w-8 h-8 sm:w-12 sm:h-12 rounded-lg sm:rounded-xl bg-gradient-to-br ${iconData.color} flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-all duration-300 shadow-md`}>
+                        <Icon className={`${iconData.textColor}`} size={16} />
                       </div>
-                      <div className={`w-7 h-7 rounded-full bg-gradient-to-r ${colors.gradient} flex items-center justify-center text-white text-[10px] font-['Inter'] font-bold shadow-lg animate-pulse`}>
-                        {index + 1}
+                      <div className="text-[10px] sm:text-lg font-['Space_Grotesk'] font-extrabold bg-gradient-to-r from-gray-800 to-gray-900 bg-clip-text text-transparent leading-tight line-clamp-4">
+                        {subject}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className={`w-1 h-1 rounded-full bg-gradient-to-r ${colors.gradient}`}></div>
-                      <span className="text-xs font-['Inter'] font-medium text-gray-500">{isDirectFilesCategory() ? "Click to view files" : "Click to view units"}</span>
-                      <div className={`w-1 h-1 rounded-full bg-gradient-to-r ${colors.gradient}`}></div>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between">
-                      <span className="text-xs font-['Inter'] font-medium text-gray-400 group-hover:text-purple-600 transition-colors duration-300 flex items-center gap-1">
-                        Explore Subject
-                        <ChevronRight className="group-hover:translate-x-1 transition-transform duration-300" size={14} />
+                    <div className="mt-auto pt-2 flex items-center justify-between w-full">
+                      <span className="text-[8px] sm:text-xs font-['Inter'] font-medium text-gray-400 group-hover:text-purple-600 transition-colors duration-300 flex items-center gap-1">
+                        View <ChevronRight className="group-hover:translate-x-1 transition-transform duration-300" size={10} />
                       </span>
-                      <div className={`w-8 h-8 rounded-full bg-gradient-to-r ${colors.gradient} opacity-0 group-hover:opacity-100 transition-all duration-300 flex items-center justify-center shadow-lg transform group-hover:scale-110`}>
-                        <ArrowRight className="text-white" size={16} />
+                      <div className={`w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-gradient-to-r ${colors.gradient} flex items-center justify-center text-white text-[9px] sm:text-xs font-['Inter'] font-bold shadow-lg`}>
+                        {index + 1}
                       </div>
                     </div>
                   </div>
@@ -1784,7 +1736,7 @@ const handleDownload = async (item) => {
                   className="group relative cursor-pointer animate-pop"
                   style={{ animationDelay: `${index * 0.06}s` }}
                   onMouseEnter={() => setHoveredCard(cardId)}
-                  onMouseLeave={() => setHoveredCard(null)}
+                  onMouseLeave={() => handleCardMouseLeave(cardId)}
                   onMouseMove={(e) => handleCardMouseMove(cardId, e)}
                 >
                   <div
@@ -1882,7 +1834,7 @@ const handleDownload = async (item) => {
           <div className="flex items-center gap-3 glass-effect rounded-2xl px-5 py-3 shadow-lg border border-white/50 flex-wrap">
             <span className="text-gray-500 text-sm font-['Inter'] font-medium">Category:</span>
             <span className="font-['Space_Grotesk'] font-bold text-gray-800">{categoryLabel}</span>
-            {selectedLanguage && true && (
+            {selectedLanguage && (
               <>
                 <span className="text-gray-300">|</span>
                 <span className="text-gray-500 text-sm font-['Inter'] font-medium">Language:</span>
@@ -1955,7 +1907,7 @@ const handleDownload = async (item) => {
                   className="group relative cursor-pointer animate-pop"
                   style={{ animationDelay: `${index * 0.06}s` }}
                   onMouseEnter={() => setHoveredCard(cardId)}
-                  onMouseLeave={() => setHoveredCard(null)}
+                  onMouseLeave={() => handleCardMouseLeave(cardId)}
                   onMouseMove={(e) => handleCardMouseMove(cardId, e)}
                 >
                   <div
@@ -1965,7 +1917,7 @@ const handleDownload = async (item) => {
                     }}
                   ></div>
 
-                  <div className={`relative bg-gradient-to-br ${colors.bg} rounded-2xl p-6 transition-all duration-500 border-2 border-white/80 hover:border-transparent hover:shadow-2xl hover:-translate-y-3 overflow-hidden group`}>
+                  <div className={`relative bg-gradient-to-br ${colors.bg} rounded-2xl p-4 sm:p-6 transition-all duration-500 border-2 border-white/80 hover:border-transparent hover:shadow-2xl hover:-translate-y-3 overflow-hidden group`}>
                     <div className="absolute -inset-0.5 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-700">
                       <div
                         className="absolute inset-0 rounded-2xl"
@@ -1980,66 +1932,66 @@ const handleDownload = async (item) => {
 
                     <div className="relative z-10">
                       <div className="flex items-center justify-between mb-3">
-                        <div className={`text-4xl sm:text-5xl font-['Space_Grotesk'] font-extrabold bg-gradient-to-r ${colors.gradient} bg-clip-text text-transparent`}>
+                        <div className={`text-2xl sm:text-5xl font-['Space_Grotesk'] font-extrabold bg-gradient-to-r ${colors.gradient} bg-clip-text text-transparent`}>
                           {unit.name}
                         </div>
-                        <div className={`w-8 h-8 rounded-full bg-gradient-to-r ${colors.gradient} flex items-center justify-center text-white text-xs font-['Inter'] font-bold shadow-lg animate-pulse`}>
+                        <div className={`w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-gradient-to-r ${colors.gradient} flex items-center justify-center text-white text-[10px] sm:text-xs font-['Inter'] font-bold shadow-lg animate-pulse`}>
                           {unit.id || index + 1}
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 mb-3">
                         <div className={`w-1 h-1 rounded-full bg-gradient-to-r ${colors.gradient}`}></div>
-                        <span className="text-xs font-['Inter'] font-medium text-gray-500">
-                          {unit.topics?.length || 0} {unit.topics?.length === 1 ? "Topic" : "Topics"} • {content.length} {content.length === 1 ? "Document" : "Documents"}
+                        <span className="text-[10px] sm:text-xs font-['Inter'] font-medium text-gray-500">
+                          {unit.topics?.length || 0} Topics • {content.length} Docs
                         </span>
                         <div className={`w-1 h-1 rounded-full bg-gradient-to-r ${colors.gradient}`}></div>
                       </div>
 
                       {unit.topics && unit.topics.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mt-2">
-                          {unit.topics.slice(0, 3).map((topic, i) => (
+                          {unit.topics.slice(0, 2).map((topic, i) => (
                             <span
                               key={i}
-                              className="text-xs font-['Inter'] font-medium px-3 py-1.5 rounded-full bg-white/70 backdrop-blur-sm text-gray-700 shadow-sm border border-white/50"
+                              className="text-[9px] sm:text-xs font-['Inter'] font-medium px-2 py-1 rounded-full bg-white/70 backdrop-blur-sm text-gray-700 shadow-sm border border-white/50"
                               style={{ animation: `pop 0.3s ease ${i * 0.05}s both` }}
                             >
                               {topic}
                             </span>
                           ))}
-                          {unit.topics.length > 3 && (
-                            <span className="text-xs font-['Inter'] font-medium px-3 py-1.5 rounded-full bg-gray-200/70 text-gray-500">
-                              +{unit.topics.length - 3} more
+                          {unit.topics.length > 2 && (
+                            <span className="text-[9px] sm:text-xs font-['Inter'] font-medium px-2 py-1 rounded-full bg-gray-200/70 text-gray-500">
+                              +{unit.topics.length - 2}
                             </span>
                           )}
                         </div>
                       )}
 
                       {content.length > 0 && (
-                        <div className="mt-5 pt-4 border-t border-gray-200/50">
-                          <p className="text-xs font-['Inter'] font-medium text-gray-500 mb-3 animate-float-text">
-                            📄 {content.length} {content.length === 1 ? "Document" : "Documents"} Available
+                        <div className="mt-3 pt-3 border-t border-gray-200/50">
+                          <p className="text-[10px] sm:text-xs font-['Inter'] font-medium text-gray-500 mb-2 animate-float-text">
+                            📄 {content.length} Docs Available
                           </p>
 
-                          <div className="space-y-3">
+                          <div className="space-y-2">
                             {content.map((item) => (
-                              <div key={item._id} className="rounded-xl bg-white/80 border border-gray-200 p-3 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-0.5">
+                              <div key={item._id} className="rounded-xl bg-white/80 border border-gray-200 p-2 sm:p-3 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-0.5">
                                 <div className="flex items-center gap-2 mb-2">
-                                  <FileText size={16} className="text-blue-600 shrink-0 animate-pulse" />
-                                  <span className="text-sm font-['Inter'] font-semibold text-gray-800 truncate">
+                                  <FileText size={14} className="text-blue-600 shrink-0 animate-pulse" />
+                                  <span className="text-[10px] sm:text-sm font-['Inter'] font-semibold text-gray-800 truncate">
                                     {item.title || item.fileName || "Document"}
                                   </span>
                                 </div>
 
-                                <div className="flex gap-2">
+                                <div className="flex flex-col sm:flex-row gap-1.5 sm:gap-2">
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleView(item);
                                     }}
-                                    className="flex-1 bg-gradient-to-r from-blue-500 to-blue-600 text-white px-3 py-2 rounded-lg font-['Inter'] font-semibold text-xs flex items-center justify-center gap-1.5 hover:shadow-lg hover:scale-105 transition-all duration-300"
+                                    className="flex-1 bg-gradient-to-r from-blue-500 to-blue-600 text-white px-2 py-1.5 rounded-lg font-['Inter'] font-semibold text-[9px] sm:text-xs flex items-center justify-center gap-1 hover:shadow-lg transition-all duration-300"
                                   >
-                                    <Eye size={14} />
+                                    <Eye size={12} />
                                     Preview
                                   </button>
                                   <button
@@ -2047,9 +1999,9 @@ const handleDownload = async (item) => {
                                       e.stopPropagation();
                                       handleDownload(item);
                                     }}
-                                    className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-3 py-2 rounded-lg font-['Inter'] font-semibold text-xs flex items-center justify-center gap-1.5 hover:shadow-lg hover:scale-105 transition-all duration-300"
+                                    className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-2 py-1.5 rounded-lg font-['Inter'] font-semibold text-[9px] sm:text-xs flex items-center justify-center gap-1 hover:shadow-lg transition-all duration-300"
                                   >
-                                    <Download size={14} />
+                                    <Download size={12} />
                                     Download
                                   </button>
                                 </div>
@@ -2060,8 +2012,8 @@ const handleDownload = async (item) => {
                       )}
 
                       {content.length === 0 && (
-                        <div className="mt-5 pt-4 border-t border-gray-200/50">
-                          <p className="text-xs font-['Inter'] text-gray-400">No documents uploaded yet for this unit</p>
+                        <div className="mt-3 pt-3 border-t border-gray-200/50">
+                          <p className="text-[10px] font-['Inter'] text-gray-400">No documents uploaded yet</p>
                         </div>
                       )}
                     </div>
@@ -2257,8 +2209,5 @@ const handleDownload = async (item) => {
     </div>
   );
 };
-
-
-
 
 export default DPharm;

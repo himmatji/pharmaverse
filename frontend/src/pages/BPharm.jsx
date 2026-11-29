@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -454,7 +453,6 @@ const BPharm = () => {
   };
 
   // Load exact semester access independently for Notes, Exam Crash Course and PYQs.
-  // Backend access is scoped by course + category + semester contentKey.
   useEffect(() => {
     let cancelled = false;
 
@@ -750,13 +748,15 @@ const BPharm = () => {
 
       .pulse-ring { animation: pulseRing 2s ease-out infinite; }
 
+      /* ✅ MOBILE VIEW FIX: 3 CARDS PER ROW */
       @media (max-width: 768px) {
-        .semester-grid { grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
-        .subject-grid { grid-template-columns: 1fr; }
+        .semester-grid { grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+        .subject-grid { grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
         .unit-grid { grid-template-columns: 1fr; }
       }
       @media (max-width: 480px) {
-        .semester-grid { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
+        .semester-grid { grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+        .subject-grid { grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
         .unit-grid { grid-template-columns: 1fr; }
       }
     `;
@@ -822,7 +822,6 @@ const BPharm = () => {
       return;
     }
 
-    // Open synchronously so the browser does not block the preview after API response.
     const previewWindow = action === "preview"
       ? window.open("about:blank", "_blank")
       : null;
@@ -851,7 +850,6 @@ const BPharm = () => {
         ? new Blob([response.data], { type: contentType })
         : new Blob([response.data], { type: "application/pdf" });
 
-      // A JSON error can also arrive as a Blob when responseType is "blob".
       if (contentType.includes("application/json")) {
         const errorText = await pdfBlob.text();
         let message = "PDF access denied.";
@@ -867,7 +865,6 @@ const BPharm = () => {
 
       if (action === "preview") {
         previewWindow.location.href = objectUrl;
-        // Keep the object URL alive while the browser PDF viewer loads it.
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 120000);
       } else {
         const link = document.createElement("a");
@@ -894,8 +891,6 @@ const BPharm = () => {
   const handleView = (item) => fetchProtectedPdf(item, "preview");
   const handleDownload = (item) => fetchProtectedPdf(item, "download");
 
-  // Purchase exactly the selected B.Pharm category + semester.
-  // Admin pricing must use the same stable contentKey format below.
   const startPremiumPurchase = async (semesterOverride = null, expectedFinalPrice = null) => {
     const purchaseSemester = semesterOverride ?? selectedSemester;
     if (!selectedCategory || !purchaseSemester) {
@@ -932,7 +927,6 @@ const BPharm = () => {
 
     try {
       setLoading(true);
-      // Open a blank window synchronously to avoid popup blockers after API calls.
       checkoutWindow = window.open("about:blank", "_blank");
 
       const scriptLoaded = await new Promise((resolve) => {
@@ -1013,12 +1007,9 @@ const BPharm = () => {
 
             if (verifyResponse.data?.success && verifyResponse.data?.hasAccess) {
               toast.success(`${productTitle} unlock ho gaya!`);
-              // The backend purchase record is authoritative; do not mark the whole
-              // account premium because this purchase unlocks only this scope.
               window.dispatchEvent(new CustomEvent("pharmaverse:purchase-verified", {
                 detail: { course: "B.Pharm", category: selectedCategory, semester: semesterNumber, contentKey }
               }));
-              // Continue directly into the semester after the backend confirms access.
               handleSemesterClick(semesterNumber);
             } else {
               toast.error(verifyResponse.data?.message || "Payment verify nahi hua. Support se contact karo.");
@@ -1049,7 +1040,6 @@ const BPharm = () => {
     }
   };
 
-  // Show the admin-configured price summary before opening Razorpay.
   const handlePremiumPurchase = (semesterOverride = null) => {
     const purchaseSemester = Number(semesterOverride ?? selectedSemester);
     const pricing = getSemesterPricing(purchaseSemester);
@@ -1213,7 +1203,8 @@ const BPharm = () => {
           </p>
         </div>
 
-        <div className="grid grid-cols-4 gap-5 sm:gap-6 max-w-4xl mx-auto">
+        {/* ✅ FIXED GRID FOR MOBILE: 3 CARDS */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-6 max-w-4xl mx-auto">
           {allSemesters.map((sem, index) => {
             const colors = semesterColors[index % semesterColors.length];
             const cardId = `semester-${sem}`;
@@ -1243,7 +1234,7 @@ const BPharm = () => {
                 }}
                 className={`group relative ${isLocked ? "cursor-not-allowed" : "cursor-pointer"}`}
                 onMouseEnter={() => setHoveredCard(cardId)}
-                onMouseLeave={() => setHoveredCard(null)}
+                onMouseLeave={() => handleCardMouseLeave(cardId)}
                 onMouseMove={(e) => handleCardMouseMove(cardId, e)}
               >
                 <div
@@ -1254,7 +1245,7 @@ const BPharm = () => {
                 ></div>
 
                 <div
-                  className={`relative rounded-2xl p-5 sm:p-6 text-center transition-all duration-500 overflow-hidden premium-card ${delayClass} bg-gradient-to-br ${colors.bg} border-2 ${colors.border} shadow-xl ${colors.shadow} ${isLocked ? "opacity-90 grayscale-[0.15]" : ""}`}
+                  className={`relative rounded-2xl p-3 sm:p-6 text-center transition-all duration-500 overflow-hidden premium-card ${delayClass} bg-gradient-to-br ${colors.bg} border-2 ${colors.border} shadow-xl ${colors.shadow} ${isLocked ? "opacity-90 grayscale-[0.15]" : ""}`}
                   style={{ boxShadow: `0 8px 32px ${colors.glow}, inset 0 1px 0 rgba(255,255,255,0.9), inset 0 -1px 0 rgba(0,0,0,0.05)` }}
                 >
                   <div
@@ -1280,41 +1271,40 @@ const BPharm = () => {
                   <div className="absolute inset-[2px] rounded-[14px] bg-gradient-to-br from-white/40 via-transparent to-white/10 pointer-events-none"></div>
 
                   <div className="relative z-10">
-                    <div className={`text-4xl sm:text-5xl font-['Space_Grotesk'] font-extrabold gradient-text bg-gradient-to-r ${colors.gradient} bg-clip-text text-transparent leading-none number-glow`}>
+                    <div className={`text-3xl sm:text-5xl font-['Space_Grotesk'] font-extrabold gradient-text bg-gradient-to-r ${colors.gradient} bg-clip-text text-transparent leading-none number-glow`}>
                       {sem}
                     </div>
-                    <div className="text-[10px] sm:text-xs font-['Inter'] font-semibold uppercase tracking-widest mt-1.5 text-gray-500 group-hover:text-gray-700">Semester</div>
+                    <div className="text-[9px] sm:text-xs font-['Inter'] font-semibold uppercase tracking-widest mt-1 sm:mt-1.5 text-gray-500 group-hover:text-gray-700">Semester</div>
 
-                    <div className={`mt-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${isLocked ? "bg-gradient-to-r from-slate-600 to-gray-700 shadow-gray-300/50" : "bg-gradient-to-r from-emerald-500 to-teal-500 shadow-emerald-200/50"} text-white text-[9px] sm:text-[10px] font-['Inter'] font-bold shadow-lg status-pulse`}>
-                      {isLocked ? <><Lock size={11} className="sm:size-3" />Locked</> : <><CheckCircle size={11} className="sm:size-3" />Open</>}
+                    <div className={`mt-2 inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-full ${isLocked ? "bg-gradient-to-r from-slate-600 to-gray-700 shadow-gray-300/50" : "bg-gradient-to-r from-emerald-500 to-teal-500 shadow-emerald-200/50"} text-white text-[8px] sm:text-[10px] font-['Inter'] font-bold shadow-lg status-pulse`}>
+                      {isLocked ? <><Lock size={10} className="sm:size-3" />Locked</> : <><CheckCircle size={10} className="sm:size-3" />Open</>}
                     </div>
 
                     {isUnlocked ? (
-                      <div className="mt-2 inline-flex items-center rounded-full bg-emerald-100 text-emerald-700 px-3 py-1 text-xs font-bold">FREE</div>
+                      <div className="mt-2 inline-flex items-center rounded-full bg-emerald-100 text-emerald-700 px-2 py-0.5 text-[10px] sm:text-xs font-bold">FREE</div>
                     ) : pricingLoading ? (
-                      <div className="mt-2 text-[10px] text-gray-500">Loading price...</div>
+                      <div className="mt-2 text-[8px] sm:text-[10px] text-gray-500">Loading...</div>
                     ) : hasValidPaidPrice ? (
                       <div className="mt-2 flex flex-col items-center gap-0.5">
-                        {discount > 0 && <span className="text-[10px] text-gray-500 line-through">₹{basePrice.toFixed(2).replace(/\.00$/, "")}</span>}
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-sm sm:text-base font-extrabold text-gray-800">₹{finalPrice.toFixed(2).replace(/\.00$/, "")}</span>
-                          {discount > 0 && <span className="rounded-full bg-green-100 text-green-700 px-1.5 py-0.5 text-[9px] font-bold">{discount}% OFF</span>}
+                        {discount > 0 && <span className="text-[8px] sm:text-[10px] text-gray-500 line-through">₹{basePrice.toFixed(2).replace(/\.00$/, "")}</span>}
+                        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap justify-center">
+                          <span className="text-xs sm:text-base font-extrabold text-gray-800">₹{finalPrice.toFixed(2).replace(/\.00$/, "")}</span>
+                          {discount > 0 && <span className="rounded-full bg-green-100 text-green-700 px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[9px] font-bold whitespace-nowrap">{discount}% OFF</span>}
                         </div>
                       </div>
                     ) : (
-                      <div className="mt-2 text-[10px] text-amber-700">Price not set</div>
+                      <div className="mt-2 text-[8px] sm:text-[10px] text-amber-700">Price not set</div>
                     )}
 
-                    <div className={`mt-3 h-0.5 w-10 sm:w-12 bg-gradient-to-r ${colors.gradient} mx-auto rounded-full transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-center`}></div>
-                    <div className="mt-2 text-[10px] sm:text-xs font-['Inter'] font-medium text-gray-400">{BPHARM_SUBJECTS[sem]?.length || 0} Subjects</div>
+                    <div className={`mt-2 sm:mt-3 h-0.5 w-8 sm:w-12 bg-gradient-to-r ${colors.gradient} mx-auto rounded-full transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-center`}></div>
+                    <div className="mt-2 text-[9px] sm:text-xs font-['Inter'] font-medium text-gray-400">{BPHARM_SUBJECTS[sem]?.length || 0} Sub</div>
                     <div className="mt-1 flex items-center justify-center gap-1">
                       <div className={`w-1 h-1 rounded-full ${isLocked ? "bg-gray-400" : "bg-emerald-400 animate-pulse"}`}></div>
-                      <span className={`text-[8px] sm:text-[9px] font-['Inter'] font-medium ${isLocked ? "text-gray-500" : "text-emerald-500"}`}>{isLocked ? "Unlock to Access" : "Available"}</span>
+                      <span className={`text-[7px] sm:text-[9px] font-['Inter'] font-medium ${isLocked ? "text-gray-500" : "text-emerald-500"}`}>{isLocked ? "Unlock" : "Available"}</span>
                       <div className={`w-1 h-1 rounded-full ${isLocked ? "bg-gray-400" : "bg-emerald-400 animate-pulse"}`} style={{ animationDelay: "0.5s" }}></div>
                     </div>
                   </div>
                 </div>
-                
               </div>
             );
           })}
@@ -1361,7 +1351,8 @@ const BPharm = () => {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 max-w-5xl mx-auto">
+        {/* ✅ FIXED GRID FOR MOBILE: 3 CARDS */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-6 max-w-5xl mx-auto">
           {subjects.map((subject, index) => {
             const colors = subjectColors[index % subjectColors.length];
             const iconData = subjectIcons[index % subjectIcons.length];
@@ -1374,7 +1365,7 @@ const BPharm = () => {
                 className="group relative cursor-pointer animate-pop"
                 style={{ animationDelay: `${index * 0.06}s` }}
                 onMouseEnter={() => setHoveredCard(cardId)}
-                onMouseLeave={() => setHoveredCard(null)}
+                onMouseLeave={() => handleCardMouseLeave(cardId)}
                 onMouseMove={(e) => handleCardMouseMove(cardId, e)}
               >
                 <div
@@ -1384,7 +1375,7 @@ const BPharm = () => {
                   }}
                 ></div>
 
-                <div className={`relative bg-gradient-to-br ${colors.bg} rounded-2xl p-6 transition-all duration-500 border-2 border-white/80 hover:border-transparent hover:shadow-2xl hover:-translate-y-3 overflow-hidden`}>
+                <div className={`relative bg-gradient-to-br ${colors.bg} rounded-xl sm:rounded-2xl p-3 sm:p-6 transition-all duration-500 border-2 border-white/80 hover:border-transparent hover:shadow-2xl hover:-translate-y-3 overflow-hidden flex flex-col h-full`}>
                   <div className="absolute -inset-0.5 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-700">
                     <div className="absolute inset-0 rounded-2xl" style={{
                       background: `conic-gradient(from 0deg, ${colors.glow}, transparent, ${colors.glow}, transparent)`,
@@ -1394,36 +1385,27 @@ const BPharm = () => {
 
                   <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000"></div>
 
-                  <div className="relative z-10">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${iconData.color} flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-all duration-300 shadow-md`}>
-                          <SIcon className={`${iconData.textColor}`} size={22} />
-                        </div>
-                        <div className="text-base sm:text-lg font-['Space_Grotesk'] font-extrabold bg-gradient-to-r from-gray-800 to-gray-900 bg-clip-text text-transparent leading-tight">{subject}</div>
+                  <div className="relative z-10 flex flex-col flex-grow">
+                    <div className="flex flex-col items-start gap-2 mb-2">
+                      <div className={`w-8 h-8 sm:w-12 sm:h-12 rounded-lg sm:rounded-xl bg-gradient-to-br ${iconData.color} flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-all duration-300 shadow-md`}>
+                        <SIcon className={`${iconData.textColor}`} size={16} />
                       </div>
-                      <div className={`w-7 h-7 rounded-full bg-gradient-to-r ${colors.gradient} flex items-center justify-center text-white text-[10px] font-['Inter'] font-bold shadow-lg animate-pulse flex-shrink-0`}>{index + 1}</div>
+                      <div className="text-[10px] sm:text-lg font-['Space_Grotesk'] font-extrabold bg-gradient-to-r from-gray-800 to-gray-900 bg-clip-text text-transparent leading-tight line-clamp-4">
+                        {subject}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className={`w-1 h-1 rounded-full bg-gradient-to-r ${colors.gradient}`}></div>
-                      <span className="text-xs font-['Inter'] font-medium text-gray-500">Click to view {isDirectFilesCategory() ? "files" : "units"}</span>
-                      <div className={`w-1 h-1 rounded-full bg-gradient-to-r ${colors.gradient}`}></div>
-                    </div>
-                    <div className="mt-4 flex items-center justify-between">
-                      <span className="text-xs font-['Inter'] font-medium text-gray-400 group-hover:text-purple-600 transition-colors duration-300 flex items-center gap-1">
-                        Explore Subject<ChevronRight className="group-hover:translate-x-1 transition-transform duration-300" size={14} />
+                    
+                    <div className="mt-auto pt-2 flex items-center justify-between w-full">
+                      <span className="text-[8px] sm:text-xs font-['Inter'] font-medium text-gray-400 group-hover:text-purple-600 transition-colors duration-300 flex items-center gap-1">
+                        View <ChevronRight className="group-hover:translate-x-1 transition-transform duration-300" size={10} />
                       </span>
-                      <div className={`w-8 h-8 rounded-full bg-gradient-to-r ${colors.gradient} opacity-0 group-hover:opacity-100 transition-all duration-300 flex items-center justify-center shadow-lg transform group-hover:scale-110`}>
-                        <ArrowRight className="text-white" size={16} />
+                      <div className={`w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-gradient-to-r ${colors.gradient} flex items-center justify-center text-white text-[9px] sm:text-xs font-['Inter'] font-bold shadow-lg`}>
+                        {index + 1}
                       </div>
                     </div>
                   </div>
 
                   <div className={`absolute bottom-0 left-0 right-0 h-1.5 bg-gradient-to-r ${colors.gradient} transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 rounded-b-2xl`}></div>
-
-                  <div className="absolute top-4 right-4">
-                    <div className={`w-2 h-2 rounded-full bg-gray-300 group-hover:bg-gradient-to-r ${colors.gradient} transition-all duration-300 group-hover:scale-150 animate-pulse`}></div>
-                  </div>
                 </div>
               </div>
             );
@@ -1511,7 +1493,7 @@ const BPharm = () => {
                   className="group relative cursor-pointer animate-pop"
                   style={{ animationDelay: `${index * 0.06}s` }}
                   onMouseEnter={() => setHoveredCard(cardId)}
-                  onMouseLeave={() => setHoveredCard(null)}
+                  onMouseLeave={() => handleCardMouseLeave(cardId)}
                   onMouseMove={(e) => handleCardMouseMove(cardId, e)}
                 >
                   <div
@@ -1653,7 +1635,7 @@ const BPharm = () => {
                   className="group relative cursor-pointer animate-pop"
                   style={{ animationDelay: `${index * 0.06}s` }}
                   onMouseEnter={() => setHoveredCard(cardId)}
-                  onMouseLeave={() => setHoveredCard(null)}
+                  onMouseLeave={() => handleCardMouseLeave(cardId)}
                   onMouseMove={(e) => handleCardMouseMove(cardId, e)}
                 >
                   <div
@@ -1731,15 +1713,15 @@ const BPharm = () => {
                                 <div className="flex gap-2">
                                   <button
                                     onClick={(e) => { e.stopPropagation(); handleView(item); }}
-                                    className="flex-1 bg-gradient-to-r from-blue-500 to-blue-600 text-white px-3 py-2 rounded-lg font-['Inter'] font-semibold text-xs flex items-center justify-center gap-1.5 hover:shadow-lg hover:scale-105 transition-all duration-300"
+                                    className="flex-1 bg-gradient-to-r from-blue-500 to-blue-600 text-white px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg font-['Inter'] font-semibold text-[10px] sm:text-xs flex items-center justify-center gap-1 hover:shadow-lg transition-all duration-300"
                                   >
-                                    <Eye size={14} />Preview
+                                    <Eye size={12} />Preview
                                   </button>
                                   <button
                                     onClick={(e) => { e.stopPropagation(); handleDownload(item); }}
-                                    className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-3 py-2 rounded-lg font-['Inter'] font-semibold text-xs flex items-center justify-center gap-1.5 hover:shadow-lg hover:scale-105 transition-all duration-300"
+                                    className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg font-['Inter'] font-semibold text-[10px] sm:text-xs flex items-center justify-center gap-1 hover:shadow-lg transition-all duration-300"
                                   >
-                                    <Download size={14} />Download
+                                    <Download size={12} />Download
                                   </button>
                                 </div>
                               </div>
