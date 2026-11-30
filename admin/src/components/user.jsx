@@ -128,6 +128,7 @@ const UsersComponent = () => {
   // ================= FETCH NORMAL USERS =================
   const fetchNormalUsers = async () => {
     const headers = getAuthHeaders();
+
     if (!headers) {
       setLoading(false);
       return;
@@ -135,15 +136,27 @@ const UsersComponent = () => {
 
     try {
       const response = await axios.get(`${API_URL}/users`, headers);
-      setUsers(response.data.users || []);
+
+      // API response format: { success: true, data: [...] }
+      const usersData = response.data?.data ?? response.data?.users ?? [];
+      setUsers(Array.isArray(usersData) ? usersData : []);
     } catch (error) {
       console.error("FETCH USERS ERROR:", error);
-      
+
       if (error.response?.status === 401) {
         setMessage({
           type: "error",
           text: "Session expired. Please login again.",
         });
+
+        localStorage.removeItem("adminToken");
+        sessionStorage.removeItem("adminToken");
+        localStorage.removeItem("admin");
+        sessionStorage.removeItem("admin");
+
+        setTimeout(() => {
+          window.location.href = "/admin-login";
+        }, 2000);
       } else {
         setMessage({
           type: "error",
