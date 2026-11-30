@@ -1321,17 +1321,28 @@ const requireSuperAdmin = (req, res, next) => {
 };
 
 const normalizeAdminCourses = (body = {}) => {
+  // Supports both frontend formats:
+  // permissions: ["B.Pharm", "D.Pharm"]
+  // permissions: { courses: ["B.Pharm", "D.Pharm"] }
   const rawCourses =
     body.courses ??
     body.selectedCourses ??
-    body.permissions?.courses ??
+    (Array.isArray(body.permissions)
+      ? body.permissions
+      : body.permissions?.courses) ??
     [];
 
   if (!Array.isArray(rawCourses)) {
     return { error: "Courses must be an array" };
   }
 
-  const courses = [...new Set(rawCourses.map((course) => String(course).trim()))];
+  const courses = [
+    ...new Set(
+      rawCourses
+        .map((course) => String(course).trim())
+        .filter(Boolean)
+    )
+  ];
 
   const invalidCourses = courses.filter(
     (course) => !VALID_ADMIN_COURSES.includes(course)
@@ -1550,7 +1561,8 @@ router.put(
       if (
         body.courses !== undefined ||
         body.selectedCourses !== undefined ||
-        body.permissions?.courses !== undefined
+        body.permissions?.courses !== undefined ||
+        Array.isArray(body.permissions)
       ) {
         const normalized = normalizeAdminCourses(body);
         if (normalized.error) {
