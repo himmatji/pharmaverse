@@ -27,19 +27,7 @@ import {
 
 const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
   const [isBranchOpen, setIsBranchOpen] = useState(false);
-
-  useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(window.innerWidth < 1024);
-    };
-
-    checkMobile();
-    window.addEventListener("resize", checkMobile);
-
-    return () => window.removeEventListener("resize", checkMobile);
-  }, []);
 
   useEffect(() => {
     if (!isMobileOpen) return;
@@ -62,12 +50,6 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
 
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isMobileOpen]);
-
-  useEffect(() => {
-    if (isMobile && isMobileOpen) {
-      setIsMobileOpen(false);
-    }
-  }, [activeTab, isMobile, isMobileOpen]);
 
   const branches = [
     {
@@ -171,6 +153,12 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
   const handleBranchClick = (branchId) => {
     setActiveTab(`branch-${branchId}`);
     setIsBranchOpen(false);
+    setIsMobileOpen(false);
+  };
+
+  const handleMenuItemClick = (tabId) => {
+    setActiveTab(tabId);
+    setIsMobileOpen(false);
   };
 
   // ========== SIDEBAR CONTENT ==========
@@ -267,7 +255,7 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
           return (
             <button
               key={item.id}
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => handleMenuItemClick(item.id)}
               className={`
                 flex items-center gap-4
                 px-5 py-3.5
@@ -326,9 +314,10 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
   return (
     <>
       <button
+        type="button"
         id="mobile-toggle-btn"
         onClick={toggleSidebar}
-        className="lg:hidden fixed top-20 left-4 z-50 p-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-sky-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105"
+        className="lg:hidden fixed top-20 left-4 z-[60] p-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-sky-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105 touch-manipulation"
         aria-label={isMobileOpen ? "Close sidebar" : "Open sidebar"}
         aria-expanded={isMobileOpen}
       >
