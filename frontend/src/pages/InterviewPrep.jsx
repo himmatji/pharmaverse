@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import toast, { Toaster } from "react-hot-toast";
 import {
@@ -29,6 +30,7 @@ const interviewBanner =
 ========================= */
 
 const InterviewPrep = () => {
+  const navigate = useNavigate();
   const [pdfs, setPdfs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -40,6 +42,43 @@ const InterviewPrep = () => {
   const [buying, setBuying] = useState(false);
   const [interviewPrice, setInterviewPrice] = useState(null);
   const [priceLoading, setPriceLoading] = useState(true);
+
+  /* =========================
+     SAFE MOBILE / BROWSER BACK
+     - In-app navigation: normal React Router back/swipe is preserved.
+     - Direct page entry: first back goes to PharmaVerse home instead of
+       unexpectedly leaving the site for an external search page.
+  ========================= */
+  useEffect(() => {
+    const currentState = window.history.state || {};
+    const routerIndex = currentState.idx;
+
+    // If this page was reached from another PharmaVerse route, let the
+    // browser and React Router handle Back/Swipe naturally.
+    const hasInAppPreviousPage =
+      Number.isInteger(routerIndex) && routerIndex > 0;
+
+    if (hasInAppPreviousPage) return undefined;
+
+    // A direct URL/opened page may have an external page behind it.
+    // Add one harmless guard entry so the first Back gesture can be
+    // redirected to the app home instead of Google/search results.
+    const guardKey = "__pharmaverseInterviewBackGuard";
+    if (!currentState[guardKey]) {
+      window.history.pushState(
+        { ...currentState, [guardKey]: true },
+        "",
+        window.location.href
+      );
+    }
+
+    const handleBackSwipe = () => {
+      navigate("/", { replace: true });
+    };
+
+    window.addEventListener("popstate", handleBackSwipe);
+    return () => window.removeEventListener("popstate", handleBackSwipe);
+  }, [navigate]);
 
   const INTERVIEW_PRODUCT_TYPE = "interview-material";
   const INTERVIEW_PRODUCT_ID = "all-interview-material";

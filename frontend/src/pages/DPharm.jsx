@@ -457,57 +457,84 @@ const DPharm = () => {
     }
   }, [selectedCategory, selectedLanguage, selectedYear, selectedSubject]);
 
-  // ========== ✅ HISTORY SYNC: push state on step change ==========
+  // ========== BROWSER HISTORY: one entry per D.Pharm step ==========
+  const lastHistoryStepRef = useRef(1);
+
   useEffect(() => {
-    if (isPopStateRef.current) {
-      isPopStateRef.current = false;
-      return;
-    }
-    if (currentStep > 1) {
-      window.history.pushState(
-        { dpharmStep: currentStep },
-        "",
-        window.location.href
-      );
-    }
-  }, [currentStep]);
+    // Mark the current D.Pharm page as step 1 without adding a new entry.
+    // This gives steps 2-5 a stable base entry to return to.
+    window.history.replaceState(
+      { ...(window.history.state || {}), dpharmStep: 1 },
+      "",
+      window.location.href
+    );
 
-  // ========== ✅ POPSTATE HANDLER: browser/hardware back ==========
-  useEffect(() => {
-    const handlePopState = () => {
-      const step = currentStepRef.current;
-      if (step > 1) {
-        isPopStateRef.current = true;
+    const handlePopState = (event) => {
+      const current = currentStepRef.current;
+      if (current <= 1) return;
 
-        if (step === 2) {
-          setCurrentStep(1);
-          setSelectedCategory(null);
-        } else if (step === 3) {
-          setCurrentStep(2);
-          setSelectedLanguage(null);
-        } else if (step === 4) {
-          setCurrentStep(3);
-          setSelectedYear(null);
-        } else if (step === 5) {
-          setCurrentStep(4);
-          setSelectedSubject(null);
-          setUnits([]);
-          setUnitContent([]);
-          setDirectFiles([]);
-          setContentLoading(false);
-        }
+      // The browser has ALREADY moved to the previous history entry.
+      // Do not push another entry here, otherwise Back gets trapped.
+      const stateStep = Number(event.state?.dpharmStep);
+      const targetStep =
+        Number.isInteger(stateStep) && stateStep >= 1 && stateStep < current
+          ? stateStep
+          : current - 1;
 
-        window.history.pushState(
-          { dpharmStep: step - 1 },
-          "",
-          window.location.href
-        );
+      isPopStateRef.current = true;
+      currentStepRef.current = targetStep;
+      lastHistoryStepRef.current = targetStep;
+      setCurrentStep(targetStep);
+
+      if (targetStep <= 4) {
+        setSelectedSubject(null);
+        setUnits([]);
+        setUnitContent([]);
+        setDirectFiles([]);
+        setContentLoading(false);
+      }
+      if (targetStep <= 3) {
+        setSelectedYear(null);
+      }
+      if (targetStep <= 2) {
+        setSelectedLanguage(null);
+      }
+      if (targetStep <= 1) {
+        setSelectedCategory(null);
+        setSelectedLanguage(null);
+        setSelectedYear(null);
+        setSelectedSubject(null);
       }
     };
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      lastHistoryStepRef.current = currentStep;
+      return;
+    }
+
+    const previousStep = lastHistoryStepRef.current;
+
+    // Add exactly one browser-history entry for every forward step.
+    // If a deep link opens directly at step 3/4/5, create the
+    // intermediate entries too, so Back still walks through each step.
+    if (currentStep > previousStep) {
+      for (let step = previousStep + 1; step <= currentStep; step += 1) {
+        window.history.pushState(
+          { ...(window.history.state || {}), dpharmStep: step },
+          "",
+          window.location.href
+        );
+      }
+    }
+
+    lastHistoryStepRef.current = currentStep;
+  }, [currentStep]);
 
   // ========== HANDLERS ==========
   const handleCategoryClick = (categoryId) => {
@@ -663,26 +690,19 @@ const DPharm = () => {
   };
 
   const goBack = () => {
-    if (currentStep === 2) {
-      setCurrentStep(1);
-      setSelectedCategory(null);
-    } else if (currentStep === 3) {
-      setCurrentStep(2);
-      setSelectedLanguage(null);
-    } else if (currentStep === 4) {
-      setCurrentStep(3);
-      setSelectedYear(null);
-    } else if (currentStep === 5) {
-      setCurrentStep(4);
-      setSelectedSubject(null);
-      setUnits([]);
-      setUnitContent([]);
-      setDirectFiles([]);
-      setContentLoading(false);
+    if (currentStep > 1) {
+      // Let the browser pop the matching step entry. The popstate
+      // handler updates React state and clears selections for that step.
+      window.history.back();
     }
   };
 
   const resetNavigation = () => {
+    if (currentStep > 1) {
+      window.history.go(1 - currentStep);
+      return;
+    }
+
     setCurrentStep(1);
     setSelectedCategory(null);
     setSelectedLanguage(null);

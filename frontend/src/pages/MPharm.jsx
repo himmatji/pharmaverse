@@ -171,6 +171,15 @@ const MPharm = () => {
   const contentAbortControllerRef = useRef(null);
   const contentCacheRef = useRef(new Map());
 
+  // Browser Back / mobile swipe navigation for the internal M.Pharm steps.
+  const currentStepRef = useRef(currentStep);
+  const lastHistoryStepRef = useRef(1);
+  const isPopStateRef = useRef(false);
+
+  useEffect(() => {
+    currentStepRef.current = currentStep;
+  }, [currentStep]);
+
   // Navbar deep-link: M.Pharm > Branch > specialization > category.
   useEffect(() => {
     const state = location.state || {};
@@ -195,6 +204,80 @@ const MPharm = () => {
     setCurrentStep(3);
     navigate(location.pathname, { replace: true, state: null });
   }, [location.key]);
+
+  // Seed the current route as the first step, then keep one browser-history
+  // entry for each in-page step so browser Back and mobile swipe behave alike.
+  useEffect(() => {
+    window.history.replaceState(
+      { ...(window.history.state || {}), mpharmStep: 1 },
+      "",
+      window.location.href
+    );
+
+    const handlePopState = (event) => {
+      const current = currentStepRef.current;
+      if (current <= 1) return;
+
+      const requestedStep = Number(event.state?.mpharmStep);
+      const targetStep =
+        Number.isInteger(requestedStep) && requestedStep >= 1 && requestedStep < current
+          ? requestedStep
+          : current - 1;
+
+      isPopStateRef.current = true;
+      currentStepRef.current = targetStep;
+      lastHistoryStepRef.current = targetStep;
+      setCurrentStep(targetStep);
+
+      if (targetStep <= 4) {
+        setSelectedSubject(null);
+        setUnits([]);
+        setUnitContent([]);
+        setDirectFiles([]);
+        setIsContentLoading(false);
+        setIsDirectLoading(false);
+        setContentError("");
+        setDirectError("");
+      }
+      if (targetStep <= 3) setSelectedSemester(null);
+      if (targetStep <= 2) setSelectedCategory(null);
+      if (targetStep <= 1) {
+        setSelectedBranch(null);
+        setSelectedCategory(null);
+        setSelectedSemester(null);
+        setSelectedSubject(null);
+      }
+
+      if (contentAbortControllerRef.current) {
+        contentAbortControllerRef.current.abort();
+        contentAbortControllerRef.current = null;
+      }
+      contentRequestIdRef.current += 1;
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  useEffect(() => {
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+
+    const previousStep = lastHistoryStepRef.current;
+    if (currentStep > previousStep) {
+      for (let step = previousStep + 1; step <= currentStep; step += 1) {
+        window.history.pushState(
+          { ...(window.history.state || {}), mpharmStep: step },
+          "",
+          window.location.href
+        );
+      }
+    }
+    lastHistoryStepRef.current = currentStep;
+    currentStepRef.current = currentStep;
+  }, [currentStep]);
 
   // ========== HELPERS ==========
   const isResearchWork = (subject) =>
@@ -780,25 +863,18 @@ const MPharm = () => {
   };
 
   const goBack = () => {
-    if (currentStep === 2) {
-      setCurrentStep(1);
-      setSelectedBranch(null);
-    } else if (currentStep === 3) {
-      setCurrentStep(2);
-      setSelectedCategory(null);
-    } else if (currentStep === 4) {
-      setCurrentStep(3);
-      setSelectedSemester(null);
-    } else if (currentStep === 5) {
-      setCurrentStep(4);
-      setSelectedSubject(null);
-      setUnits([]);
-      setUnitContent([]);
-      setDirectFiles([]);
+    if (currentStepRef.current > 1) {
+      window.history.back();
     }
   };
 
   const resetNavigation = () => {
+    const step = currentStepRef.current;
+    if (step > 1) {
+      window.history.go(1 - step);
+      return;
+    }
+
     setCurrentStep(1);
     setSelectedBranch(null);
     setSelectedCategory(null);

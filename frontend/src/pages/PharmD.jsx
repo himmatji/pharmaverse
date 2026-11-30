@@ -133,9 +133,10 @@ const PharmD = () => {
   const contentAbortControllerRef = useRef(null);
   const contentCacheRef = useRef(new Map());
 
-  // ✅ MOBILE BACK BUTTON SYNC — refs
+  // Browser and mobile back-navigation state.
   const isPopStateRef = useRef(false);
   const currentStepRef = useRef(1);
+  const lastHistoryStepRef = useRef(1);
 
   useEffect(() => {
     currentStepRef.current = currentStep;
@@ -384,48 +385,49 @@ const PharmD = () => {
     };
   }, [selectedCategory, selectedYear, selectedSubject]);
 
-  // ========== ✅ MOBILE BACK — pushState on forward nav ==========
+  // ========== BROWSER + MOBILE BACK NAVIGATION ==========
+  // Keep one history entry for the page's first step.
   useEffect(() => {
-    if (isPopStateRef.current) {
-      isPopStateRef.current = false;
-      return;
-    }
-    if (currentStep > 1) {
-      window.history.pushState(
-        { pharmdStep: currentStep },
-        "",
-        window.location.href
-      );
-    }
-  }, [currentStep]);
+    window.history.replaceState(
+      { ...window.history.state, pharmdStep: 1 },
+      "",
+      window.location.href
+    );
 
-  // ========== ✅ MOBILE BACK — popstate handler ==========
-  useEffect(() => {
-    const handlePopState = () => {
+    const handlePopState = (event) => {
       const step = currentStepRef.current;
-      if (step > 1) {
-        isPopStateRef.current = true;
+      if (step <= 1) return;
 
-        if (step === 2) {
-          setCurrentStep(1);
-          setSelectedCategory(null);
-        } else if (step === 3) {
-          setCurrentStep(2);
-          setSelectedYear(null);
-          setSelectedSubject(null);
-        } else if (step === 4) {
-          setCurrentStep(3);
-          setSelectedSubject(null);
-          setUnits([]);
-          setUnitContent([]);
-          setDirectFiles([]);
-        }
+      const stateStep = Number(event.state?.pharmdStep);
+      const targetStep =
+        Number.isInteger(stateStep) && stateStep >= 1 && stateStep < step
+          ? stateStep
+          : step - 1;
 
-        window.history.pushState(
-          { pharmdStep: step - 1 },
-          "",
-          window.location.href
-        );
+      isPopStateRef.current = true;
+      currentStepRef.current = targetStep;
+      lastHistoryStepRef.current = targetStep;
+      setCurrentStep(targetStep);
+
+      if (targetStep <= 3) {
+        setSelectedSubject(null);
+        setUnits([]);
+        setUnitContent([]);
+        setDirectFiles([]);
+        setIsContentLoading(false);
+        setIsDirectLoading(false);
+      }
+      if (targetStep <= 2) {
+        setSelectedYear(null);
+      }
+      if (targetStep <= 1) {
+        setSelectedCategory(null);
+        setPendingNavbarYear(null);
+        setSelectedYear(null);
+        setSelectedSubject(null);
+        setUnits([]);
+        setUnitContent([]);
+        setDirectFiles([]);
       }
     };
 
@@ -433,6 +435,25 @@ const PharmD = () => {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
+  // Add one browser-history entry for every forward navigation step.
+  useEffect(() => {
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+
+    const previousStep = lastHistoryStepRef.current;
+    if (currentStep > previousStep) {
+      for (let step = previousStep + 1; step <= currentStep; step += 1) {
+        window.history.pushState(
+          { ...window.history.state, pharmdStep: step },
+          "",
+          window.location.href
+        );
+      }
+    }
+    lastHistoryStepRef.current = currentStep;
+  }, [currentStep]);
 
   // ========== PHARM.D YEAR-WISE CONTENT PAYMENT ==========
   const getToken = () =>
@@ -807,27 +828,22 @@ const PharmD = () => {
   };
 
   const goBack = () => {
-    if (currentStep === 2) {
-      setCurrentStep(1);
-      setSelectedCategory(null);
-    } else if (currentStep === 3) {
-      setCurrentStep(2);
-      setSelectedYear(null);
-    } else if (currentStep === 4) {
-      setCurrentStep(3);
-      setSelectedSubject(null);
-      setUnits([]);
-      setUnitContent([]);
-      setDirectFiles([]);
+    if (currentStepRef.current > 1) {
+      window.history.back();
     }
   };
 
   const resetNavigation = () => {
-    setPendingNavbarYear(null);
+    if (currentStepRef.current > 1) {
+      window.history.go(1 - currentStepRef.current);
+      return;
+    }
+
     setCurrentStep(1);
     setSelectedCategory(null);
     setSelectedYear(null);
     setSelectedSubject(null);
+    setPendingNavbarYear(null);
     setUnits([]);
     setUnitContent([]);
     setDirectFiles([]);
