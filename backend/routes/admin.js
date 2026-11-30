@@ -1321,9 +1321,8 @@ const requireSuperAdmin = (req, res, next) => {
 };
 
 const normalizeAdminCourses = (body = {}) => {
-  // Supports both frontend formats:
-  // permissions: ["B.Pharm", "D.Pharm"]
-  // permissions: { courses: ["B.Pharm", "D.Pharm"] }
+  // Frontend currently sends permissions as an array. Also accept older
+  // clients that send courses, selectedCourses, or permissions.courses.
   const rawCourses =
     body.courses ??
     body.selectedCourses ??
@@ -1336,13 +1335,13 @@ const normalizeAdminCourses = (body = {}) => {
     return { error: "Courses must be an array" };
   }
 
-  const courses = [
-    ...new Set(
-      rawCourses
-        .map((course) => String(course).trim())
-        .filter(Boolean)
-    )
-  ];
+  // Keep legacy "PharmaD" clients compatible with the canonical "Pharm.D".
+  const courses = [...new Set(
+    rawCourses
+      .map((course) => String(course).trim())
+      .filter(Boolean)
+      .map((course) => course === "PharmaD" ? "Pharm.D" : course)
+  )];
 
   const invalidCourses = courses.filter(
     (course) => !VALID_ADMIN_COURSES.includes(course)
@@ -5875,5 +5874,8 @@ router.get(
 ========================================================= */
 
 module.exports = router;
+
+
+
 
 

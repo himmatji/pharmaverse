@@ -60,7 +60,7 @@ const UsersComponent = () => {
     "B.Pharm",
     "D.Pharm",
     "M.Pharm",
-    "PharmaD",
+    "Pharm.D",
     "PhD",
   ];
 
@@ -198,10 +198,21 @@ const UsersComponent = () => {
     }
 
     try {
+      const payload = {
+        name: String(formData.name || "").trim(),
+        email: String(formData.email || "").trim().toLowerCase(),
+        password: formData.password || "",
+        // Backend accepts this as a flat array and stores it as
+        // permissions: { courses: [...] }.
+        permissions: Array.isArray(formData.permissions)
+          ? [...new Set(formData.permissions)]
+          : [],
+      };
+
       if (editingUser) {
         await axios.put(
           `${API_URL}/subadmins/${editingUser._id}`,
-          formData,
+          payload,
           headers
         );
         setMessage({
@@ -211,7 +222,7 @@ const UsersComponent = () => {
       } else {
         await axios.post(
           `${API_URL}/register-subadmin`,
-          formData,
+          payload,
           headers
         );
         setMessage({
@@ -295,7 +306,11 @@ const UsersComponent = () => {
       name: subAdmin.name,
       email: subAdmin.email,
       password: "",
-      permissions: subAdmin.permissions?.courses || [],
+      permissions: Array.isArray(subAdmin.permissions)
+        ? subAdmin.permissions
+        : Array.isArray(subAdmin.permissions?.courses)
+          ? subAdmin.permissions.courses
+          : [],
     });
     setShowModal(true);
   };
