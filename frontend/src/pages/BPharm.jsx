@@ -171,6 +171,7 @@ const BPharm = () => {
   // ✅ HISTORY SYNC REFS
   const isPopStateRef = useRef(false);
   const currentStepRef = useRef(1);
+  const historyStepRef = useRef(1);
   const isDirectFilesCategoryRef = useRef(false);
 
   useEffect(() => {
@@ -542,52 +543,76 @@ const BPharm = () => {
     return () => window.removeEventListener("pharmaverse:purchase-verified", handlePurchaseVerified);
   }, []);
 
-  // ========== ✅ HISTORY SYNC: push state on step change ==========
+  // ========== B.PHARM STEP-BY-STEP BROWSER HISTORY ==========
+  // Har step ke liye ek history entry banti hai. Back press par nayi entry
+  // push nahi hoti; browser naturally previous step wali entry par jaata hai.
   useEffect(() => {
     if (isPopStateRef.current) {
       isPopStateRef.current = false;
+      historyStepRef.current = currentStep;
       return;
     }
-    if (currentStep > 1) {
-      window.history.pushState(
-        { bpharmStep: currentStep },
-        "",
-        window.location.href
-      );
+
+    const previousStep = historyStepRef.current;
+
+    if (currentStep > previousStep) {
+      for (let step = previousStep + 1; step <= currentStep; step += 1) {
+        const historyState = {
+          ...(window.history.state || {}),
+          bpharmStep: step,
+          bpharmCategory: selectedCategory,
+          bpharmSemester: step >= 3 ? selectedSemester : null,
+          bpharmSubject: step >= 4 ? selectedSubject : null,
+        };
+
+        window.history.pushState(historyState, "", window.location.href);
+      }
     }
+
+    historyStepRef.current = currentStep;
   }, [currentStep]);
 
-  // ========== ✅ POPSTATE HANDLER: browser/hardware back ==========
+  // Browser Back / mobile hardware Back / trackpad Back.
   useEffect(() => {
-    const handlePopState = () => {
-      const step = currentStepRef.current;
-      if (step > 1) {
-        isPopStateRef.current = true;
+    const handlePopState = (event) => {
+      const targetStep = Number(event.state?.bpharmStep);
+      const nextStep = Number.isInteger(targetStep) && targetStep >= 2 && targetStep <= 4
+        ? targetStep
+        : 1;
 
-        // Step-by-step back
-        if (step === 2) {
-          setCurrentStep(1);
-          setSelectedCategory(null);
-        } else if (step === 3) {
-          setCurrentStep(2);
+      isPopStateRef.current = true;
+      historyStepRef.current = nextStep;
+
+      setCurrentStep(nextStep);
+
+      // History entry ke saath saved selection bhi restore karo.
+      if (nextStep === 1) {
+        setSelectedCategory(null);
+        setSelectedSemester(null);
+        setSelectedSubject(null);
+        setUnits([]);
+        setUnitContent([]);
+        setDirectFiles([]);
+      } else {
+        if (event.state?.bpharmCategory != null) {
+          setSelectedCategory(event.state.bpharmCategory);
+        }
+
+        if (nextStep >= 3) {
+          setSelectedSemester(event.state?.bpharmSemester ?? null);
+        } else {
           setSelectedSemester(null);
-          setSelectedSubject(null);
-        } else if (step === 4) {
-          setCurrentStep(3);
+        }
+
+        if (nextStep >= 4) {
+          setSelectedSubject(event.state?.bpharmSubject ?? null);
+        } else {
           setSelectedSubject(null);
           setUnits([]);
           setUnitContent([]);
           setDirectFiles([]);
         }
-
-        // Push state back taaki page se bahar na jaaye
-        window.history.pushState(
-          { bpharmStep: step - 1 },
-          "",
-          window.location.href
-        );
       }
-      // step === 1 pe normal browser back
     };
 
     window.addEventListener("popstate", handlePopState);
@@ -622,30 +647,17 @@ const BPharm = () => {
   };
 
   const goBack = () => {
-    if (currentStep === 2) {
-      setCurrentStep(1);
-      setSelectedCategory(null);
-    } else if (currentStep === 3) {
-      setCurrentStep(2);
-      setSelectedSemester(null);
-      setSelectedSubject(null);
-    } else if (currentStep === 4) {
-      setCurrentStep(3);
-      setSelectedSubject(null);
-      setUnits([]);
-      setUnitContent([]);
-      setDirectFiles([]);
+    // UI Back button bhi browser history use kare, taaki dono navigation sync rahein.
+    if (currentStep > 1) {
+      window.history.back();
     }
   };
 
   const resetNavigation = () => {
-    setCurrentStep(1);
-    setSelectedCategory(null);
-    setSelectedSemester(null);
-    setSelectedSubject(null);
-    setUnits([]);
-    setUnitContent([]);
-    setDirectFiles([]);
+    // Step 4/3/2 se ek hi action mein Step 1 par aao.
+    if (currentStep > 1) {
+      window.history.go(1 - currentStep);
+    }
   };
 
   // ========== FULL PREMIUM STYLES ==========
