@@ -63,6 +63,7 @@ const Navbar = () => {
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState("");
   const [pushLoading, setPushLoading] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
   const [pushStatus, setPushStatus] = useState("");
   const [pushError, setPushError] = useState("");
 
@@ -231,6 +232,33 @@ const Navbar = () => {
     };
   }, [isLoggedIn, showNotifications, selectedNotification]);
 
+  // Keep the toggle in sync with this browser/device subscription.
+  useEffect(() => {
+    let cancelled = false;
+
+    const syncPushStatus = async () => {
+      if (!isLoggedIn || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+        if (!cancelled) setPushEnabled(false);
+        return;
+      }
+
+      try {
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        const subscription = await registration?.pushManager.getSubscription();
+        if (!cancelled) setPushEnabled(Boolean(subscription) && Notification.permission === "granted");
+      } catch (error) {
+        console.error("Could not check push notification status:", error);
+        if (!cancelled) setPushEnabled(false);
+      }
+    };
+
+    if (showNotifications) syncPushStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn, showNotifications]);
+
   const urlBase64ToUint8Array = (base64String) => {
     const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
     const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -238,13 +266,54 @@ const Navbar = () => {
     return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
   };
 
-  const enablePushNotifications = async () => {
+  const togglePushNotifications = async () => {
     const token =
       localStorage.getItem("token") ||
       localStorage.getItem("userToken");
 
     if (!token) {
       setPushError("Push notifications enable karne ke liye pehle login karein.");
+      return;
+    }
+
+    // If already enabled, unsubscribe this device and remove its server record.
+    if (pushEnabled) {
+      setPushLoading(true);
+      setPushError("");
+      setPushStatus("");
+
+      try {
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        const subscription = await registration?.pushManager.getSubscription();
+
+        if (subscription) {
+          await axios.post(
+            `${NOTIFICATIONS_API_URL}/unsubscribe`,
+            { endpoint: subscription.endpoint },
+            {
+              headers: { Authorization: `Bearer ${token}` },
+              timeout: 15000,
+            }
+          );
+
+          const unsubscribed = await subscription.unsubscribe();
+          if (!unsubscribed) {
+            throw new Error("Browser subscription disable nahi ho paayi. Dobara try karein.");
+          }
+        }
+
+        setPushEnabled(false);
+        setPushStatus("Notifications disabled on this device.");
+      } catch (error) {
+        console.error("Disable push notifications error:", error);
+        setPushError(
+          error.response?.data?.message ||
+          error.message ||
+          "Push notifications disable nahi ho paayi."
+        );
+      } finally {
+        setPushLoading(false);
+      }
       return;
     }
 
@@ -306,6 +375,7 @@ const Navbar = () => {
         }
       );
 
+      setPushEnabled(true);
       setPushStatus("Notifications enabled on this device.");
     } catch (error) {
       console.error("Enable push notifications error:", error);
@@ -3218,11 +3288,17 @@ const Navbar = () => {
             <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-3 sm:px-6">
               <button
                 type="button"
-                onClick={enablePushNotifications}
+                onClick={togglePushNotifications}
                 disabled={pushLoading}
-                className="rounded-lg bg-[#18c1b7] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0fa39a] disabled:cursor-not-allowed disabled:opacity-60"
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  pushEnabled
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "bg-[#18c1b7] hover:bg-[#0fa39a]"
+                }`}
               >
-                {pushLoading ? "Enabling..." : "Enable Mobile Notifications"}
+                {pushLoading
+                  ? (pushEnabled ? "Disabling..." : "Enabling...")
+                  : (pushEnabled ? "Disable Mobile Notifications" : "Enable Mobile Notifications")}
               </button>
               {pushStatus && <span className="text-xs font-medium text-green-700">{pushStatus}</span>}
               {pushError && <span className="w-full text-xs text-red-600">{pushError}</span>}
