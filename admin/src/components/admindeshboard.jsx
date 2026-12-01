@@ -2785,10 +2785,23 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                               #{index + 1}
                             </span>
                             <div className="mt-2 rounded-xl bg-indigo-50 border border-indigo-100 px-3 py-2">
-                              <p className="text-[9px] uppercase tracking-wider font-bold text-indigo-500">Uploader ID</p>
-                              <p className="text-[11px] font-mono font-semibold text-indigo-800 break-all">
-                                {pdf.uploadedBy || "Not recorded for older upload"}
+                              <p className="text-[9px] uppercase tracking-wider font-bold text-indigo-500">
+                                {pdf.uploadedBy ? "Uploader ID" : "Upload Record"}
                               </p>
+                              {pdf.uploadedBy ? (
+                                <p className="text-[11px] font-mono font-semibold text-indigo-800 break-all">
+                                  {pdf.uploadedBy}
+                                </p>
+                              ) : (
+                                <p className="text-[11px] font-semibold text-indigo-800">
+                                  Legacy upload
+                                </p>
+                              )}
+                              {!pdf.uploadedBy && (
+                                <p className="text-[10px] text-indigo-500 mt-1">
+                                  Uploader ID was not saved when this file was uploaded.
+                                </p>
+                              )}
                             </div>
                           </div>
                         </div>

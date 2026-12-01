@@ -139,12 +139,18 @@ if (!Note.schema.path("isDirectFile")) {
 // Track the admin/sub-admin who uploaded each content file.
 // Runtime schema additions preserve compatibility with existing model files.
 const addUploaderFields = (model) => {
+  // Add each field independently so older schemas that already contain only
+  // uploadedBy still receive uploadedByName and uploadedByRole as well.
   if (!model.schema.path("uploadedBy")) {
     model.schema.add({
-      uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
-      uploadedByName: { type: String, default: "" },
-      uploadedByRole: { type: String, default: "" }
+      uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }
     });
+  }
+  if (!model.schema.path("uploadedByName")) {
+    model.schema.add({ uploadedByName: { type: String, default: "" } });
+  }
+  if (!model.schema.path("uploadedByRole")) {
+    model.schema.add({ uploadedByRole: { type: String, default: "" } });
   }
 };
 [Note, PaidPDF, Paper].forEach(addUploaderFields);
@@ -5558,7 +5564,10 @@ router.post(
           fileName: material.fileName,
           fileType: material.fileType,
           fileSize: material.fileSize,
-          createdAt: material.createdAt
+          createdAt: material.createdAt,
+          uploadedBy: material.uploadedBy ? String(material.uploadedBy) : "",
+          uploadedByName: material.uploadedByName || "",
+          uploadedByRole: material.uploadedByRole || ""
         }
       });
     } catch (error) {
