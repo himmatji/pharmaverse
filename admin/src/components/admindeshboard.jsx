@@ -1521,7 +1521,12 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
 
       if (latestPdfsRes.status === "fulfilled") {
         const response = latestPdfsRes.value?.data;
-        setLatestUploadedPdfs(Array.isArray(response?.data) ? response.data : []);
+        const uploadedPdfs = Array.isArray(response?.data) ? response.data : [];
+        setLatestUploadedPdfs(
+          [...uploadedPdfs].sort(
+            (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+          )
+        );
       } else {
         setLatestUploadedPdfs([]);
       }

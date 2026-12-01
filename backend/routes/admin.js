@@ -1690,21 +1690,32 @@ router.get(
   adminAuth,
   async (req, res) => {
     try {
-      let totalNotes = await Note.countDocuments();
+      const pdfFileFilter = {
+        $or: [
+          { fileType: /pdf/i },
+          { fileName: /\.pdf$/i }
+        ]
+      };
+
+      let totalNotes = await Note.countDocuments(pdfFileFilter);
       let totalVideos = await Video.countDocuments();
       let totalUsers = await User.countDocuments();
-      let totalPaidPDFs = await PaidPDF.countDocuments();
-      let totalPapers = await Paper.countDocuments();
+      let totalPaidPDFs = await PaidPDF.countDocuments(pdfFileFilter);
+      let totalPapers = await Paper.countDocuments(pdfFileFilter);
 
       // Preserve the existing course-level restrictions for sub-admins.
       if (req.admin.role !== "super_admin") {
         const allowedCourses = req.admin.permissions?.courses || [];
+        const scopedPdfFilter = {
+          ...pdfFileFilter,
+          course: { $in: allowedCourses }
+        };
 
         [totalNotes, totalVideos, totalPaidPDFs, totalPapers] = await Promise.all([
-          Note.countDocuments({ course: { $in: allowedCourses } }),
+          Note.countDocuments(scopedPdfFilter),
           Video.countDocuments({ course: { $in: allowedCourses } }),
-          PaidPDF.countDocuments({ course: { $in: allowedCourses } }),
-          Paper.countDocuments({ course: { $in: allowedCourses } })
+          PaidPDF.countDocuments(scopedPdfFilter),
+          Paper.countDocuments(scopedPdfFilter)
         ]);
       }
 
@@ -1762,7 +1773,7 @@ router.get(
         ...courseFilter,
         $or: [
           { fileType: /pdf/i },
-          { fileName: /\\.pdf$/i }
+          { fileName: /\.pdf$/i }
         ]
       };
 
@@ -1772,7 +1783,7 @@ router.get(
           .sort({ createdAt: -1 })
           .limit(50)
           .lean(),
-        PaidPDF.find(courseFilter)
+        PaidPDF.find(pdfFilter)
           .select("_id title description course branch category semester year language subject fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
           .sort({ createdAt: -1 })
           .limit(50)
