@@ -26,6 +26,27 @@ import {
 } from "lucide-react";
 
 const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
+  // Read the authenticated admin's saved branch permissions.
+  const getAdmin = () => {
+    try {
+      const raw = localStorage.getItem("admin");
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+  const admin = getAdmin();
+  const isSuperAdmin = admin?.role === "super_admin";
+  const allowedCourses = Array.isArray(admin?.permissions?.courses)
+    ? admin.permissions.courses
+    : [];
+  const courseByBranchId = {
+    bpharm: "B.Pharm",
+    dpharm: "D.Pharm",
+    mpharm: "M.Pharm",
+    phd: "PhD",
+    pharmd: "Pharm.D",
+  };
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isBranchOpen, setIsBranchOpen] = useState(false);
 
@@ -83,6 +104,10 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
       color: "from-orange-500 to-amber-500",
     },
   ];
+
+  const visibleBranches = isSuperAdmin
+    ? branches
+    : branches.filter((branch) => allowedCourses.includes(courseByBranchId[branch.id]));
 
   // ========== MENU ITEMS ==========
   const menuItems = [
@@ -151,6 +176,12 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
   };
 
   const handleBranchClick = (branchId) => {
+    if (!isSuperAdmin && !allowedCourses.includes(courseByBranchId[branchId])) {
+      setActiveTab("dashboard");
+      setIsBranchOpen(false);
+      setIsMobileOpen(false);
+      return;
+    }
     setActiveTab(`branch-${branchId}`);
     setIsBranchOpen(false);
     setIsMobileOpen(false);
@@ -167,6 +198,7 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
       <div className="flex flex-col gap-1 flex-1">
         {menuItems.map((item) => {
           if (item.isDropdown) {
+            if (!isSuperAdmin && visibleBranches.length === 0) return null;
             return (
               <div key={item.id} className="mb-1">
                 <button
@@ -203,7 +235,7 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
 
                 {isBranchOpen && (
                   <div className="ml-6 mt-1 space-y-1 border-l-2 border-sky-300 pl-3">
-                    {branches.map((branch) => {
+                    {visibleBranches.map((branch) => {
                       const isActive =
                         activeTab === `branch-${branch.id}`;
 
@@ -389,6 +421,8 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
     </>
   );
 };
+
+
 
 
 export default AdminSidebar;

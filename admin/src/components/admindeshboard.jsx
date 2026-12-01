@@ -1197,6 +1197,25 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   const allowedCourses = Array.isArray(storedAdmin?.permissions?.courses)
     ? storedAdmin.permissions.courses
     : [];
+  const branchCourseMap = {
+    bpharm: "B.Pharm",
+    dpharm: "D.Pharm",
+    mpharm: "M.Pharm",
+    phd: "PhD",
+    pharmd: "Pharm.D",
+  };
+  const firstAllowedBranchId = Object.keys(branchCourseMap).find((id) =>
+    allowedCourses.includes(branchCourseMap[id])
+  );
+
+  // Prevent a Sub-Admin from opening a branch by manually changing the tab.
+  useEffect(() => {
+    if (isSuperAdmin || !activeTab?.startsWith("branch-")) return;
+    const requestedBranchId = activeTab.slice("branch-".length);
+    if (!allowedCourses.includes(branchCourseMap[requestedBranchId])) {
+      setActiveTab(firstAllowedBranchId ? `branch-${firstAllowedBranchId}` : "dashboard");
+    }
+  }, [activeTab, isSuperAdmin, allowedCourses.join("|"), firstAllowedBranchId]);
 
   const getFilteredNotes = () => {
     if (isSuperAdmin) return notes;
@@ -1809,7 +1828,12 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
       phd: "PhD",
       pharmd: "Pharm.D"
     };
-    return branchNames[branchId] || "B.Pharm";
+    const requestedCourse = branchNames[branchId];
+    if (!requestedCourse) return firstAllowedBranchId ? branchNames[firstAllowedBranchId] : "";
+    if (!isSuperAdmin && !allowedCourses.includes(requestedCourse)) {
+      return firstAllowedBranchId ? branchNames[firstAllowedBranchId] : "";
+    }
+    return requestedCourse;
   };
 
   const handleDeleteContent = async (id, type) => {
@@ -3044,6 +3068,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     </div>
   );
 };
+
+
+
 
 export default AdminDashboard;
 
