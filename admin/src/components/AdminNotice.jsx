@@ -53,6 +53,7 @@ const API_BASE = (
 ).replace(/\/+$/, "");
 
 const API = `${API_BASE}/api/admin/notices`;
+const IMAGE_UPLOAD_API = `${API}/upload-image`;
 
 
 
@@ -271,6 +272,7 @@ function AdminNotice() {
    const [loading, setLoading] = useState(true);
 
    const [imagePreview, setImagePreview] = useState("");
+   const [selectedImage, setSelectedImage] = useState(null);
 
    const toastTimer = useRef(null);
 
@@ -381,6 +383,7 @@ function AdminNotice() {
       setForm({ ...EMPTY });
 
       setImagePreview("");
+      setSelectedImage(null);
 
       setEditingId(null);
 
@@ -421,6 +424,7 @@ function AdminNotice() {
       });
 
       setImagePreview(n.imageUrl || "");
+      setSelectedImage(null);
 
       setEditingId(n.id);
 
@@ -443,6 +447,7 @@ function AdminNotice() {
       setForm({ ...EMPTY });
 
       setImagePreview("");
+      setSelectedImage(null);
 
       setError("");
 
@@ -453,67 +458,34 @@ function AdminNotice() {
    /* ---------- IMAGE ---------- */
 
    const handleImage = (e) => {
-
       const file = e.target.files?.[0];
-
       if (!file) return;
 
-      if (!file.type.startsWith("image/")) {
+      const allowedTypes = [
+         "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"
+      ];
 
-         setError("Please select a valid image file.");
-
+      if (!allowedTypes.includes(file.type)) {
+         setError("Only JPG, PNG, WEBP, GIF and AVIF images are allowed.");
          e.target.value = "";
-
          return;
-
       }
 
       if (file.size > 3 * 1024 * 1024) {
-
          setError("Image 3 MB se chhoti honi chahiye.");
-
          e.target.value = "";
-
          return;
-
       }
 
-      const reader = new FileReader();
-
-      reader.onload = () => {
-
-         const dataUrl = String(reader.result || "");
-
-         if (!dataUrl.startsWith("data:image/")) {
-
-            setError("Selected file valid image nahi hai.");
-
-            return;
-
-         }
-
-         setForm((c) => ({ ...c, imageUrl: dataUrl }));
-
-         setImagePreview(dataUrl);
-
-         setError("");
-
-      };
-
-      reader.onerror = () => setError("Image read nahi ho paayi. Dobara try karein.");
-
-      reader.readAsDataURL(file);
-
+      setSelectedImage(file);
+      setImagePreview(URL.createObjectURL(file));
+      setError("");
    };
 
-
-
    const removeImage = () => {
-
-      setForm((c) => ({ ...c, imageUrl: "" }));
-
+      setSelectedImage(null);
+      setForm((current) => ({ ...current, imageUrl: "" }));
       setImagePreview("");
-
    };
 
 
@@ -521,129 +493,82 @@ function AdminNotice() {
    /* ---------- SUBMIT ---------- */
 
    const submit = async (e) => {
-
       e.preventDefault();
 
-
-
       const title = form.title.trim();
-
       const message = form.message.trim();
-
       const rawLink = form.linkUrl.trim();
-
       const linkUrl = rawLink ? safeHttpUrl(rawLink) : "";
 
-
-
       if (!title) return setError("Title required hai.");
-
-
-
       if (form.noticeType === "text" && !message) return setError("Message required hai.");
-
-      if (form.noticeType === "image" && !form.imageUrl) return setError("Image required hai.");
-
-      if (form.noticeType === "link" && !linkUrl) return setError("Valid Link required hai.");
-
-      if (form.noticeType === "mixed" && (!message || !form.imageUrl || !linkUrl)) {
-
-         return setError("Mixed notice ke liye Message, Image aur Link teeno required hain.");
-
+      if (form.noticeType === "image" && !form.imageUrl && !selectedImage) {
+         return setError("Image required hai.");
       }
-
-
-
-      if (rawLink && !linkUrl)
-
+      if (form.noticeType === "link" && !linkUrl) return setError("Valid Link required hai.");
+      if (form.noticeType === "mixed" && (!message || (!form.imageUrl && !selectedImage) || !linkUrl)) {
+         return setError("Mixed notice ke liye Message, Image aur Link teeno required hain.");
+      }
+      if (rawLink && !linkUrl) {
          return setError("Link valid http:// ya https:// URL hona chahiye.");
-
-      if (form.imageUrl && !form.imageUrl.startsWith("data:image/"))
-
-         return setError("Image data invalid hai. Image dobara select karein.");
-
-
-
-      // Payload mein priority aur target fix kar diya gaya hai
-
-      const payload = {
-
-         title,
-
-         description: message,
-
-         type: "info", // Default normal priority
-
-         target: "all", // Default all students
-
-         isActive: true,
-
-         imageUrl: form.imageUrl || "",
-
-         linkUrl,
-
-         linkText: form.linkText.trim() || "Open link",
-
-      };
-
-
+      }
 
       try {
-
          setSaving(true);
-
          setError("");
 
+         let uploadedImageUrl = form.imageUrl || "";
 
+         if (selectedImage) {
+            const imageData = new FormData();
+            imageData.append("image", selectedImage);
 
-         if (editingId) {
+            const uploadResponse = await axios.post(
+               IMAGE_UPLOAD_API,
+               imageData,
+               headers()
+            );
 
-            await axios.put(`${API}/${editingId}`, payload, headers());
-
-         } else {
-
-            await axios.post(API, payload, headers());
-
+            uploadedImageUrl = uploadResponse.data?.imageUrl || "";
+            if (!uploadedImageUrl) throw new Error("Image upload successful nahi hua.");
          }
 
+         const payload = {
+            title,
+            description: message,
+            type: "info",
+            target: "all",
+            isActive: true,
+            imageUrl: uploadedImageUrl,
+            linkUrl,
+            linkText: form.linkText.trim() || "Open link",
+         };
 
+         if (editingId) {
+            await axios.put(`${API}/${editingId}`, payload, headers());
+         } else {
+            await axios.post(API, payload, headers());
+         }
 
          await load({ quiet: true });
-
          setShowForm(false);
-
          setEditingId(null);
-
          setForm({ ...EMPTY });
-
          setImagePreview("");
-
+         setSelectedImage(null);
          notify(editingId ? "Notice updated." : "Notice published.");
-
       } catch (err) {
-
          console.error("Save notice:", err, err?.response?.data);
-
          const msg =
-
             err?.response?.data?.message ||
-
             err?.response?.data?.error ||
-
             err?.message ||
-
             "Notice save nahi hua.";
-
          setError(msg);
-
          notify(msg, "danger");
-
       } finally {
-
          setSaving(false);
-
       }
-
    };
 
 

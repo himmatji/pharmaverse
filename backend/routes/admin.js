@@ -4609,9 +4609,86 @@ router.put("/course-prices", adminAuth, async (req, res) => {
    NOTICES
 ========================================================= */
 
+// Notice images are stored on the EC2 disk, not inside MongoDB.
+// The existing server.js /uploads static route serves these files.
+const NOTICE_UPLOAD_DIR = path.join(__dirname, "..", "uploads", "notices");
+fs.mkdirSync(NOTICE_UPLOAD_DIR, { recursive: true });
+
+const NOTICE_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif"
+]);
+
+const noticeImageStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, NOTICE_UPLOAD_DIR),
+  filename: (_req, file, cb) => {
+    const extensionByMime = {
+      "image/jpeg": ".jpg",
+      "image/png": ".png",
+      "image/webp": ".webp",
+      "image/gif": ".gif",
+      "image/avif": ".avif"
+    };
+    const extension = extensionByMime[file.mimetype] || ".img";
+    const uniqueName = `${new mongoose.Types.ObjectId()}-${Date.now()}${extension}`;
+    cb(null, uniqueName);
+  }
+});
+
+const noticeImageUpload = multer({
+  storage: noticeImageStorage,
+  limits: { fileSize: 3 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!NOTICE_IMAGE_MIME_TYPES.has(file.mimetype)) {
+      const error = new Error("Only JPG, PNG, WEBP, GIF and AVIF images are allowed");
+      error.code = "NOTICE_IMAGE_TYPE";
+      return cb(error);
+    }
+    return cb(null, true);
+  }
+});
+
 // Notice API uses the existing Notice model fields:
 // title, description, type, startDate, endDate, isActive, createdBy, readBy.
 // The API accepts legacy AdminNotice fields (message, priority, active) too.
+
+// Upload image separately. MongoDB stores only the resulting URL.
+router.post("/notices/upload-image", adminAuth, (req, res) => {
+  noticeImageUpload.single("image")(req, res, (uploadError) => {
+    if (uploadError) {
+      const tooLarge = uploadError.code === "LIMIT_FILE_SIZE";
+      const invalidType = uploadError.code === "NOTICE_IMAGE_TYPE";
+      return res.status(tooLarge || invalidType ? 400 : 500).json({
+        success: false,
+        message: tooLarge
+          ? "Image must be 3 MB or smaller"
+          : invalidType
+            ? uploadError.message
+            : "Image upload failed"
+      });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "Please select an image" });
+    }
+
+    const configuredBaseUrl = String(process.env.API_BASE_URL || "").trim().replace(/\/$/, "");
+    const forwardedProto = String(req.get("x-forwarded-proto") || "").split(",")[0].trim();
+    const protocol = forwardedProto || req.protocol || "https";
+    const baseUrl = configuredBaseUrl || `${protocol}://${req.get("host")}`;
+    const imageUrl = `${baseUrl}/uploads/notices/${encodeURIComponent(req.file.filename)}`;
+
+    return res.status(201).json({
+      success: true,
+      message: "Notice image uploaded successfully",
+      imageUrl,
+      url: imageUrl
+    });
+  });
+});
 
 router.get(
   "/notices",
@@ -4792,8 +4869,8 @@ router.put(
         updatedAt: new Date()
       };
 
-      if (imageWasProvided && String(req.body.imageUrl || "").trim()) {
-        updateFields.imageUrl = imageUrl;
+      if (imageWasProvided) {
+        updateFields.imageUrl = imageUrl || "";
       }
 
       const notice = await Notice.findByIdAndUpdate(
