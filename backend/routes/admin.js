@@ -5769,6 +5769,91 @@ router.get(
   }
 );
 
+
+/* =========================================================
+   STUDENT PURCHASE SUMMARY
+   Uses verified Payment records as the source of truth.
+========================================================= */
+router.get("/student-purchase-summary", adminAuth, async (req, res) => {
+  try {
+    const successfulPayments = await Payment.find({ status: "success" })
+      .select("userId orderId paymentId amount productType productId productTitle course category semester year language specialization contentKey createdAt updatedAt")
+      .populate({ path: "userId", select: "name email mobile" })
+      .sort({ createdAt: 1 })
+      .lean();
+
+    const studentsById = new Map();
+
+    for (const payment of successfulPayments) {
+      const student = payment.userId;
+      if (!student || !student._id) continue;
+
+      const userId = String(student._id);
+      if (!studentsById.has(userId)) {
+        studentsById.set(userId, {
+          userId,
+          name: student.name || "",
+          email: student.email || "",
+          mobile: student.mobile || "",
+          courses: [],
+          paymentAmounts: [],
+          totalPaid: 0,
+          purchases: []
+        });
+      }
+
+      const summary = studentsById.get(userId);
+      const courseLabel = [
+        payment.course || "",
+        payment.category || "",
+        payment.semester ? `Semester ${payment.semester}` : "",
+        payment.year ? `Year ${payment.year}` : "",
+        payment.language || "",
+        payment.specialization || "",
+        (!payment.course && !payment.category) ? (payment.productTitle || payment.productType || "Purchase") : ""
+      ].filter(Boolean).join(" • ");
+
+      if (courseLabel && !summary.courses.includes(courseLabel)) {
+        summary.courses.push(courseLabel);
+      }
+
+      const amount = Number(payment.amount || 0);
+      summary.paymentAmounts.push(amount);
+      summary.totalPaid += amount;
+      summary.purchases.push({
+        paymentRecordId: String(payment._id),
+        orderId: payment.orderId || "",
+        paymentId: payment.paymentId || "",
+        amount,
+        status: payment.status,
+        productType: payment.productType || "",
+        productId: payment.productId == null ? "" : String(payment.productId),
+        productTitle: payment.productTitle || "",
+        course: payment.course || "",
+        category: payment.category || "",
+        semester: payment.semester || null,
+        year: payment.year || null,
+        language: payment.language || "",
+        specialization: payment.specialization || "",
+        contentKey: payment.contentKey || "",
+        purchasedAt: payment.updatedAt || payment.createdAt || null
+      });
+    }
+
+    const students = Array.from(studentsById.values())
+      .map((student) => ({ ...student, totalPaid: Number(student.totalPaid.toFixed(2)) }))
+      .sort((a, b) => b.totalPaid - a.totalPaid);
+
+    return res.json({ success: true, students });
+  } catch (error) {
+    console.error("Student purchase summary error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load student purchase summary"
+    });
+  }
+});
+
 /* =========================================================
    FINAL EXPORT
 ========================================================= */

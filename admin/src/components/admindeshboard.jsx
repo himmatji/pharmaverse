@@ -998,6 +998,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     { day: "Sat", views: 0, downloads: 0, revenue: 0 },
     { day: "Sun", views: 0, downloads: 0, revenue: 0 }
   ]);
+  const [studentPurchaseSummary, setStudentPurchaseSummary] = useState([]);
+  const [selectedPurchaseStudent, setSelectedPurchaseStudent] = useState(null);
 
   const [coursePrices, setCoursePrices] = useState({
     "B.Pharm": { price: 99, discount: 0 },
@@ -1362,7 +1364,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         activityRes,
         revenueRes,
         weeklyRes,
-        pricesRes
+        pricesRes,
+        studentPurchasesRes
       ] = await Promise.allSettled([
         axios.get(`${API_URL}/stats`, { headers }),
         axios.get(`${API_URL}/notes`, { headers }),
@@ -1373,7 +1376,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         axios.get(`${API_URL}/recent-activity`, { headers }),
         axios.get(`${API_URL}/revenue-stats`, { headers }),
         axios.get(`${API_URL}/weekly-performance`, { headers }),
-        axios.get(`${API_URL}/course-prices`, { headers })
+        axios.get(`${API_URL}/course-prices`, { headers }),
+        axios.get(`${API_URL}/student-purchase-summary`, { headers })
       ]);
 
       if (statsRes.status === "fulfilled") {
@@ -1499,6 +1503,13 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
             });
           }
         }
+      }
+
+      if (studentPurchasesRes.status === "fulfilled") {
+        const response = studentPurchasesRes.value?.data;
+        setStudentPurchaseSummary(Array.isArray(response?.students) ? response.students : []);
+      } else {
+        setStudentPurchaseSummary([]);
       }
 
     } catch (error) {
@@ -2632,7 +2643,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                     <div className="flex items-center gap-3">
                       <div className="p-3 bg-green-100 rounded-xl"><Wallet size={24} className="text-green-600" /></div>
                       <div>
-                        <p className="text-gray-500 text-sm font-medium">Total Revenue</p>
+                        <p className="text-gray-500 text-sm font-medium">Monthly Revenue</p>
                         <p className="text-3xl font-bold text-gray-800">{formatCurrency(revenueStats.monthlyRevenue)}</p>
                       </div>
                     </div>
@@ -2643,95 +2654,36 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                   <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
                     <div className="h-full rounded-full bg-gradient-to-r from-green-400 to-emerald-500" style={{ width: `${Math.min((revenueStats.monthlyRevenue / 100000) * 100, 100)}%` }}></div>
                   </div>
-                  <p className="text-gray-400 text-sm mt-2">vs last month • Real-time analytics</p>
-                </div>
-
-                <div className="bg-white rounded-2xl p-6 shadow-lg border border-gray-100">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-blue-100 rounded-xl"><Download size={24} className="text-blue-600" /></div>
-                      <div>
-                        <p className="text-gray-500 text-sm font-medium">Total Downloads</p>
-                        <p className="text-3xl font-bold text-gray-800">{Number(revenueStats.totalDownloads || getTotalDownloadsFromData() || 0).toLocaleString()}</p>
-                      </div>
-                    </div>
-                    <div className={`px-3 py-1 rounded-full text-sm font-semibold ${revenueStats.downloadGrowth >= 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                      {revenueStats.downloadGrowth >= 0 ? '↑' : '↓'} {Math.abs(revenueStats.downloadGrowth)}%
-                    </div>
-                  </div>
-                  <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full bg-gradient-to-r from-blue-400 to-indigo-500" style={{ width: `${Math.min((Number(revenueStats.totalDownloads || getTotalDownloadsFromData() || 0) / 5000) * 100, 100)}%` }}></div>
-                  </div>
-                  <p className="text-gray-400 text-sm mt-2">All content types combined</p>
+                  <p className="text-gray-400 text-sm mt-2">Successful payments • Real-time analytics</p>
                 </div>
               </div>
 
-              <div className="grid lg:grid-cols-2 gap-6 mb-8">
-                <EnhancedCard title="Weekly Performance" icon={BarChart3} color="from-blue-500 to-cyan-700">
-                  <div className="mt-2">
-                    <div className="flex items-end justify-between h-48 gap-2">
-                      {weeklyData.length > 0 ? (
-                        weeklyData.map((day, index) => {
-                          const maxViews = Math.max(...weeklyData.map(d => d.views || d.totalViews || 0), 1);
-                          const height = Math.min(((day.views || day.totalViews || 0) / maxViews) * 100, 100);
-                          return (
-                            <div key={index} className="flex-1 flex flex-col items-center gap-1 group">
-                              <div className="relative w-full">
-                                <div className="bg-gradient-to-t from-blue-500 to-blue-400 rounded-t-lg transition-all duration-500 group-hover:from-blue-600 group-hover:to-blue-500" style={{ height: `${height}px`, minHeight: '4px' }}>
-                                  <div className="absolute -top-7 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white text-[10px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                                    {day.views || 0} views
-                                  </div>
-                                </div>
-                              </div>
-                              <span className="text-[10px] text-gray-500 font-medium">{day.day}</span>
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <div className="w-full text-center text-gray-500 py-8">No data available</div>
-                      )}
-                    </div>
-                    <div className="mt-4 grid grid-cols-3 gap-4 pt-3 border-t">
-                      <div className="text-center">
-                        <p className="text-xl font-bold text-gray-800">{weeklyData.reduce((sum, d) => sum + (d.views || 0), 0).toLocaleString()}</p>
-                        <p className="text-[10px] text-gray-400">Total Views</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xl font-bold text-gray-800">{weeklyData.reduce((sum, d) => sum + (d.downloads || 0), 0).toLocaleString()}</p>
-                        <p className="text-[10px] text-gray-400">Downloads</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xl font-bold text-gray-800">₹{weeklyData.reduce((sum, d) => sum + (d.revenue || 0), 0).toLocaleString()}</p>
-                        <p className="text-[10px] text-gray-400">Revenue</p>
-                      </div>
-                    </div>
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-lg border border-gray-100 mb-8">
+                <div className="flex items-center justify-between gap-3 mb-5">
+                  <div>
+                    <h3 className="text-xl font-bold text-gray-800">Student Purchase Summary</h3>
+                    <p className="text-sm text-gray-500 mt-1">Each student appears once • Successful payments only</p>
                   </div>
-                </EnhancedCard>
-
-                <EnhancedCard title="Recent Activity" icon={Activity} color="from-green-500 to-teal-700">
-                  <div className="mt-2 space-y-2 max-h-64 overflow-y-auto">
-                    {recentActivities.length > 0 ? (
-                      recentActivities.slice(0, 10).map((activity, idx) => (
-                        <div key={idx} className="flex items-start gap-3 p-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition-all duration-300">
-                          <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center flex-shrink-0">
-                            <FileText size={14} className="text-green-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="font-medium text-gray-800 text-sm truncate">{activity.message}</p>
-                            <p className="text-xs text-gray-400 flex items-center gap-1">
-                              <Clock size={10} /> {formatDate(activity.time)}
-                            </p>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="text-center text-gray-500 py-8">
-                        <Activity size={40} className="mx-auto mb-2 text-gray-300" />
-                        <p className="text-sm">No recent activities</p>
-                      </div>
-                    )}
-                  </div>
-                </EnhancedCard>
+                  <button type="button" onClick={fetchAllData} className="p-2 rounded-xl hover:bg-gray-100 text-gray-500" title="Refresh purchases"><RefreshCw size={18} /></button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[650px] text-left">
+                    <thead><tr className="border-b border-gray-100 text-xs uppercase tracking-wide text-gray-500">
+                      <th className="py-3 px-3 font-semibold">Student Name</th>
+                      <th className="py-3 px-3 font-semibold">Purchased Courses</th>
+                      <th className="py-3 px-3 font-semibold">Total Payment</th>
+                    </tr></thead>
+                    <tbody>
+                      {studentPurchaseSummary.length ? studentPurchaseSummary.map((student) => (
+                        <tr key={student.userId} className="border-b border-gray-50 hover:bg-blue-50/40">
+                          <td className="py-4 px-3"><button type="button" onClick={() => setSelectedPurchaseStudent(student)} className="font-semibold text-blue-700 hover:text-blue-900 hover:underline text-left">{student.name || 'Unnamed Student'}</button><p className="text-xs text-gray-400 mt-1">{student.email || student.mobile || ''}</p></td>
+                          <td className="py-4 px-3"><div className="flex flex-wrap gap-1.5">{(student.courses || []).map((course, index) => <span key={`${course}-${index}`} className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-medium">{course}</span>)}</div></td>
+                          <td className="py-4 px-3"><span className="font-semibold text-gray-800">{(student.paymentAmounts || []).map((amount) => formatCurrency(amount)).join(' + ')} = {formatCurrency(student.totalPaid)}</span></td>
+                        </tr>
+                      )) : <tr><td colSpan="3" className="py-10 text-center text-gray-400">No successful student purchases found</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
               <EnhancedCard title="Popular Content" icon={Star} color="from-yellow-500 to-amber-700">
@@ -2761,6 +2713,29 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
           );
         })()}
       </div>
+
+      {selectedPurchaseStudent && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-5">
+          <button type="button" aria-label="Close student purchase details" className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={() => setSelectedPurchaseStudent(null)} />
+          <div className="relative w-full max-w-4xl max-h-[90vh] overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-gray-100 p-5 sm:p-6">
+              <div><h3 className="text-xl sm:text-2xl font-bold text-gray-800">{selectedPurchaseStudent.name || 'Student Details'}</h3><p className="text-sm text-gray-500 mt-1">{selectedPurchaseStudent.email || 'No email'} {selectedPurchaseStudent.mobile ? ` • ${selectedPurchaseStudent.mobile}` : ''}</p></div>
+              <button type="button" onClick={() => setSelectedPurchaseStudent(null)} className="p-2 rounded-xl hover:bg-gray-100"><X size={20} /></button>
+            </div>
+            <div className="p-5 sm:p-6 overflow-y-auto max-h-[calc(90vh-150px)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-5"><p className="text-sm text-gray-500">{selectedPurchaseStudent.purchases?.length || 0} successful purchase(s)</p><p className="text-lg font-bold text-emerald-700">{(selectedPurchaseStudent.paymentAmounts || []).map((amount) => formatCurrency(amount)).join(' + ')} = {formatCurrency(selectedPurchaseStudent.totalPaid)}</p></div>
+              <div className="space-y-3">
+                {(selectedPurchaseStudent.purchases || []).map((purchase, index) => (
+                  <div key={purchase.paymentRecordId || purchase.paymentId || index} className="rounded-2xl border border-gray-100 p-4 bg-gray-50/70">
+                    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold text-gray-800">{purchase.productTitle || purchase.productType || 'Course purchase'}</p><p className="text-sm text-indigo-700 mt-1">{[purchase.course, purchase.category, purchase.semester ? `Semester ${purchase.semester}` : '', purchase.year ? `Year ${purchase.year}` : '', purchase.language, purchase.specialization].filter(Boolean).join(' • ') || 'Course details not recorded'}</p></div><p className="font-bold text-gray-900">{formatCurrency(purchase.amount)}</p></div>
+                    <div className="grid sm:grid-cols-2 gap-2 mt-3 text-xs text-gray-500"><p>Status: <span className="font-semibold text-green-700">{purchase.status}</span></p><p>Date: {purchase.purchasedAt ? new Date(purchase.purchasedAt).toLocaleString('en-IN') : '—'}</p><p className="break-all">Razorpay Payment ID: {purchase.paymentId || '—'}</p><p className="break-all">Order ID: {purchase.orderId || '—'}</p></div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ============================================================ */}
       {/* ✅ PREMIUM LIGHT THEME — MANAGE PRICE MODAL                  */}
