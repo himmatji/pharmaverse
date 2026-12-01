@@ -967,6 +967,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     totalUsers: 0,
     totalPaidPDFs: 0,
     totalPapers: 0,
+    totalUploadedPDFs: 0,
+    activeSubAdmins: 0,
   });
   const [notes, setNotes] = useState([]);
   const [videos, setVideos] = useState([]);
@@ -980,6 +982,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   const [recentActivities, setRecentActivities] = useState([]);
   const [revenueStats, setRevenueStats] = useState({
     monthlyRevenue: 0,
+    totalRevenue: 0,
+    todayRevenue: 0,
     totalDownloads: 0,
     activeUsers: 0,
     revenueGrowth: 0,
@@ -1379,7 +1383,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
           totalVideos: Number(data.totalVideos || 0),
           totalUsers: Number(data.totalUsers || 0),
           totalPaidPDFs: Number(data.totalPaidPDFs || 0),
-          totalPapers: Number(data.totalPapers || 0)
+          totalPapers: Number(data.totalPapers || 0),
+          totalUploadedPDFs: Number(data.totalUploadedPDFs || 0),
+          activeSubAdmins: Number(data.activeSubAdmins || 0)
         });
       }
 
@@ -1429,6 +1435,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         const data = revenueRes.value?.data || {};
         setRevenueStats({
           monthlyRevenue: Number(data.totalRevenue || 0),
+          totalRevenue: Number(data.totalRevenue || 0),
+          todayRevenue: Number(data.todayRevenue || 0),
           totalDownloads: Number(data.totalDownloads || 0),
           activeUsers: Number(data.activeUsers || 0),
           revenueGrowth: Number(data.revenueGrowth || 0),
@@ -2611,11 +2619,11 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-6 mb-8">
-                <StatCard title="Free Materials" value={stats.totalNotes} icon={FileText} color="from-blue-500 to-blue-700" />
-                <StatCard title="Paid PDFs" value={stats.totalPaidPDFs} icon={CreditCard} color="from-purple-500 to-purple-700" />
-                <StatCard title="Video Lectures" value={stats.totalVideos} icon={Video} color="from-red-500 to-red-700" />
-                <StatCard title="Predictive Papers" value={stats.totalPapers} icon={BookOpen} color="from-green-500 to-green-700" />
-                <StatCard title="Active Users" value={stats.totalUsers} icon={Users} color="from-orange-500 to-orange-700" />
+                <StatCard title="Total Revenue" value={formatCurrency(revenueStats.totalRevenue)} icon={Wallet} color="from-green-500 to-green-700" />
+                <StatCard title="Active Sub Admins" value={stats.activeSubAdmins} icon={Users} color="from-purple-500 to-purple-700" />
+                <StatCard title="Total Users" value={stats.totalUsers} icon={GraduationCap} color="from-blue-500 to-blue-700" />
+                <StatCard title="Total Uploaded PDFs" value={stats.totalUploadedPDFs} icon={FileText} color="from-orange-500 to-orange-700" />
+                <StatCard title="Today's Revenue" value={formatCurrency(revenueStats.todayRevenue)} icon={IndianRupee} color="from-emerald-500 to-teal-700" />
               </div>
 
               <div className="grid lg:grid-cols-2 gap-6 mb-8">
@@ -2624,7 +2632,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                     <div className="flex items-center gap-3">
                       <div className="p-3 bg-green-100 rounded-xl"><Wallet size={24} className="text-green-600" /></div>
                       <div>
-                        <p className="text-gray-500 text-sm font-medium">Monthly Revenue</p>
+                        <p className="text-gray-500 text-sm font-medium">Total Revenue</p>
                         <p className="text-3xl font-bold text-gray-800">{formatCurrency(revenueStats.monthlyRevenue)}</p>
                       </div>
                     </div>

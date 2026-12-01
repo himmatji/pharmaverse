@@ -1665,78 +1665,46 @@ router.get(
   adminAuth,
   async (req, res) => {
     try {
-      let totalNotes =
-        await Note.countDocuments();
+      let totalNotes = await Note.countDocuments();
+      let totalVideos = await Video.countDocuments();
+      let totalUsers = await User.countDocuments();
+      let totalPaidPDFs = await PaidPDF.countDocuments();
+      let totalPapers = await Paper.countDocuments();
 
-      let totalVideos =
-        await Video.countDocuments();
+      // Preserve the existing course-level restrictions for sub-admins.
+      if (req.admin.role !== "super_admin") {
+        const allowedCourses = req.admin.permissions?.courses || [];
 
-      let totalUsers =
-        await User.countDocuments();
-
-      let totalPaidPDFs =
-        await PaidPDF.countDocuments();
-
-      let totalPapers =
-        await Paper.countDocuments();
-
-      if (
-        req.admin.role !==
-        "super_admin"
-      ) {
-        const allowedCourses =
-          req.admin.permissions
-            ?.courses || [];
-
-        totalNotes =
-          await Note.countDocuments({
-            course: {
-              $in:
-                allowedCourses
-            }
-          });
-
-        totalVideos =
-          await Video.countDocuments({
-            course: {
-              $in:
-                allowedCourses
-            }
-          });
-
-        totalPaidPDFs =
-          await PaidPDF.countDocuments({
-            course: {
-              $in:
-                allowedCourses
-            }
-          });
-
-        totalPapers =
-          await Paper.countDocuments({
-            course: {
-              $in:
-                allowedCourses
-            }
-          });
+        [totalNotes, totalVideos, totalPaidPDFs, totalPapers] = await Promise.all([
+          Note.countDocuments({ course: { $in: allowedCourses } }),
+          Video.countDocuments({ course: { $in: allowedCourses } }),
+          PaidPDF.countDocuments({ course: { $in: allowedCourses } }),
+          Paper.countDocuments({ course: { $in: allowedCourses } })
+        ]);
       }
 
-      res.json({
+      const [activeSubAdmins] = await Promise.all([
+        Admin.countDocuments({ role: "sub_admin", isActive: true })
+      ]);
+
+      // PDFs/material documents only: Notes + Paid PDFs + Papers.
+      const totalUploadedPDFs = totalNotes + totalPaidPDFs + totalPapers;
+
+      return res.json({
+        success: true,
         totalNotes,
         totalVideos,
         totalUsers,
         totalPaidPDFs,
-        totalPapers
+        totalPapers,
+        totalUploadedPDFs,
+        activeSubAdmins
       });
-
     } catch (error) {
-      console.error(
-        error
-      );
-
-      res.status(500).json({
-        message:
-          "Server Error"
+      console.error("Dashboard stats error:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Server Error"
       });
     }
   }
@@ -2022,140 +1990,72 @@ router.get(
   adminAuth,
   async (req, res) => {
     try {
-      const totalDownloads =
-        await Promise.all([
-          Note.aggregate([
-            {
-              $group: {
-                _id: null,
+      // Count only payments that have been successfully verified.
+      const totalRevenueResult = await Payment.aggregate([
+        { $match: { status: "success" } },
+        { $group: { _id: null, total: { $sum: "$amount" } } }
+      ]);
+      const totalRevenue = Number(totalRevenueResult[0]?.total || 0);
 
-                total: {
-                  $sum: {
-                    $ifNull: [
-                      "$downloadCount",
-                      0
-                    ]
-                  }
-                }
-              }
-            }
-          ]),
+      // Determine today's boundaries in India Standard Time, regardless
+      // of the EC2 machine's configured timezone.
+      const indiaDate = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date());
+      const startOfDay = new Date(`${indiaDate}T00:00:00+05:30`);
+      const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
 
-          Video.aggregate([
-            {
-              $group: {
-                _id: null,
+      // Payment.updatedAt is refreshed by the Payment model's pre-save hook
+      // when verification changes a payment's status to success.
+      const todayRevenueResult = await Payment.aggregate([
+        {
+          $match: {
+            status: "success",
+            updatedAt: { $gte: startOfDay, $lt: endOfDay }
+          }
+        },
+        { $group: { _id: null, total: { $sum: "$amount" } } }
+      ]);
+      const todayRevenue = Number(todayRevenueResult[0]?.total || 0);
 
-                total: {
-                  $sum: {
-                    $ifNull: [
-                      "$downloadCount",
-                      0
-                    ]
-                  }
-                }
-              }
-            }
-          ]),
+      const downloadResults = await Promise.all([
+        Note.aggregate([
+          { $group: { _id: null, total: { $sum: { $ifNull: ["$downloadCount", 0] } } } }
+        ]),
+        Video.aggregate([
+          { $group: { _id: null, total: { $sum: { $ifNull: ["$downloadCount", 0] } } } }
+        ]),
+        PaidPDF.aggregate([
+          { $group: { _id: null, total: { $sum: { $ifNull: ["$downloadCount", 0] } } } }
+        ]),
+        Paper.aggregate([
+          { $group: { _id: null, total: { $sum: { $ifNull: ["$downloadCount", 0] } } } }
+        ])
+      ]);
 
-          PaidPDF.aggregate([
-            {
-              $group: {
-                _id: null,
-
-                total: {
-                  $sum: {
-                    $ifNull: [
-                      "$downloadCount",
-                      0
-                    ]
-                  }
-                }
-              }
-            }
-          ]),
-
-          Paper.aggregate([
-            {
-              $group: {
-                _id: null,
-
-                total: {
-                  $sum: {
-                    $ifNull: [
-                      "$downloadCount",
-                      0
-                    ]
-                  }
-                }
-              }
-            }
-          ])
-        ]);
-
-      const downloads =
-        totalDownloads.reduce(
-          (
-            sum,
-            result
-          ) =>
-            sum +
-            Number(
-              result?.[0]?.total ||
-              0
-            ),
-
-          0
-        );
-
-      return res.json({
-        success:
-          true,
-
-        totalRevenue:
-          0,
-
-        totalDownloads:
-          downloads,
-
-        activeUsers:
-          await User.countDocuments({
-            isActive: {
-              $ne: false
-            }
-          }),
-
-        revenueGrowth:
-          0,
-
-        downloadGrowth:
-          0
-      });
-
-    } catch (error) {
-      console.error(
-        "Revenue stats error:",
-        error
+      const totalDownloads = downloadResults.reduce(
+        (sum, result) => sum + Number(result[0]?.total || 0),
+        0
       );
+      const activeUsers = await User.countDocuments({ isActive: { $ne: false } });
 
       return res.json({
-        success:
-          true,
-
-        totalRevenue:
-          0,
-
-        totalDownloads:
-          0,
-
-        activeUsers:
-          0,
-
-        revenueGrowth:
-          0,
-
-        downloadGrowth:
-          0
+        success: true,
+        totalRevenue,
+        todayRevenue,
+        totalDownloads,
+        activeUsers,
+        revenueGrowth: 0,
+        downloadGrowth: 0
+      });
+    } catch (error) {
+      console.error("Revenue stats error:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to fetch revenue statistics"
       });
     }
   }
