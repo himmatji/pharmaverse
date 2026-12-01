@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import toast, { Toaster } from "react-hot-toast";
+import { renderAsync } from "docx-preview";
 
 import bannerImg from "../assets/pharmacy-lab student.jpeg";
 
@@ -161,6 +162,9 @@ const MPharm = () => {
   const [pricingLoading, setPricingLoading] = useState(false);
   const [unlockedSemesters, setUnlockedSemesters] = useState([]);
   const [accessLoading, setAccessLoading] = useState(false);
+  const [previewFile, setPreviewFile] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const docxPreviewRef = useRef(null);
 
   // ✅ Direct files for Crash Course / PYQs
   const [directFiles, setDirectFiles] = useState([]);
@@ -1017,35 +1021,80 @@ const MPharm = () => {
       return;
     }
 
-    let popup = null;
-    if (mode === "view") popup = window.open("about:blank", "_blank");
     try {
+      if (mode === "view") setPreviewLoading(true);
       const url = `${API_BASE}/api/admin/public/${mode === "view" ? "preview" : "download"}/note/${item._id}`;
       const response = await axios.get(url, {
         headers: { Authorization: `Bearer ${token}` },
         responseType: "blob",
       });
-      const blobUrl = URL.createObjectURL(response.data);
+      const fileName = item.fileName || item.title || "MPharm-document";
       if (mode === "view") {
-        if (popup && !popup.closed) popup.location.href = blobUrl;
-        else window.open(blobUrl, "_blank", "noopener,noreferrer");
+        const blob = response.data;
+        const mime = String(blob.type || response.headers?.["content-type"] || "").toLowerCase();
+        const extension = String(fileName).split(".").pop().toLowerCase();
+        const type = mime.includes("pdf") || extension === "pdf" ? "pdf"
+          : mime.includes("wordprocessingml") || extension === "docx" ? "docx"
+          : mime.startsWith("image/") ? "image" : "unsupported";
+        const blobUrl = URL.createObjectURL(blob);
+        setPreviewFile({ url: blobUrl, type, name: fileName });
       } else {
+        const blobUrl = URL.createObjectURL(response.data);
         const link = document.createElement("a");
         link.href = blobUrl;
-        link.download = item.fileName || item.title || "MPharm-document.pdf";
+        link.download = fileName;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
       }
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
     } catch (error) {
-      if (popup && !popup.closed) popup.close();
       console.error("M.Pharm protected file request failed:", error);
       toast.error(error.response?.status === 403
         ? "Is semester ke content ke liye pehle payment karo."
         : error.response?.data?.message || "File open/download nahi ho paayi.");
+    } finally {
+      if (mode === "view") setPreviewLoading(false);
     }
   };
+
+  const closePreview = () => {
+    setPreviewFile((current) => {
+      if (current?.url) URL.revokeObjectURL(current.url);
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const renderDocx = async () => {
+      if (previewFile?.type !== "docx" || !docxPreviewRef.current) return;
+      docxPreviewRef.current.innerHTML = "";
+      try {
+        const response = await fetch(previewFile.url);
+        const buffer = await response.arrayBuffer();
+        if (!cancelled && docxPreviewRef.current) {
+          await renderAsync(buffer, docxPreviewRef.current, docxPreviewRef.current, {
+            className: "docx-preview",
+            inWrapper: true,
+            breakPages: true,
+            ignoreWidth: false,
+            ignoreHeight: false,
+            experimental: true,
+          });
+        }
+      } catch (error) {
+        console.error("DOCX preview render failed:", error);
+        if (!cancelled) toast.error("DOCX preview load nahi ho paaya. File download karke dekhein.");
+      }
+    };
+    renderDocx();
+    return () => { cancelled = true; };
+  }, [previewFile]);
+
+  useEffect(() => () => {
+    if (previewFile?.url) URL.revokeObjectURL(previewFile.url);
+  }, [previewFile]);
 
   const handleView = (item) => fetchProtectedFile(item, "view");
   const handleDownload = (item) => fetchProtectedFile(item, "download");
@@ -2105,6 +2154,27 @@ const MPharm = () => {
           </div>
         )}
       </div>
+
+      {(previewFile || previewLoading) && (
+        <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5" onClick={closePreview}>
+          <div className="w-full max-w-6xl h-[94vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b bg-slate-50">
+              <div className="min-w-0">
+                <h3 className="font-bold text-gray-800 truncate">{previewFile?.name || "Document Preview"}</h3>
+                <p className="text-xs text-gray-500">PharmaVerse Secure Preview</p>
+              </div>
+              <button type="button" onClick={closePreview} className="shrink-0 rounded-lg px-4 py-2 bg-red-600 text-white font-semibold hover:bg-red-700">Close</button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-auto bg-slate-100">
+              {previewLoading && <div className="h-full flex items-center justify-center text-gray-600">Loading preview...</div>}
+              {!previewLoading && previewFile?.type === "pdf" && <iframe title="PDF Preview" src={previewFile.url} className="w-full h-full min-h-[70vh] bg-white" />}
+              {!previewLoading && previewFile?.type === "docx" && <div ref={docxPreviewRef} className="h-full overflow-auto p-2 sm:p-6 [&_.docx-wrapper]:!bg-slate-100 [&_.docx-wrapper]:!p-2 sm:[&_.docx-wrapper]:!p-6 [&_.docx]:!shadow-xl" />}
+              {!previewLoading && previewFile?.type === "image" && <div className="h-full flex items-center justify-center p-4"><img src={previewFile.url} alt={previewFile.name} className="max-w-full max-h-full object-contain" /></div>}
+              {!previewLoading && previewFile?.type === "unsupported" && <div className="p-8 text-center text-gray-600">Is file format ka browser preview available nahi hai. Download button se file open karein.</div>}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
