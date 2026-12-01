@@ -1,0 +1,27 @@
+
+{
+  "id": "/",
+  "name": "PharmaVerse",
+  "short_name": "PharmaVerse",
+  "description": "PharmaVerse - Smart Pharmacy Learning Platform",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#087f8c",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
