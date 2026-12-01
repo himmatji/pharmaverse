@@ -83,6 +83,8 @@ const Navbar = () => {
   const [searchResults, setSearchResults] = useState([]);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const searchRef = useRef(null);
+  const autoPopupTimerRef = useRef(null);
+  const autoPopupShownIdsRef = useRef(new Set());
 
   /* =========================================================
      AUTH
@@ -115,7 +117,7 @@ const Navbar = () => {
   }, []);
 
   /* =========================================================
-     NOTIFICATION UNREAD COUNT
+     NOTIFICATION UNREAD COUNT + AUTOMATIC NOTICE POPUP
   ========================================================= */
 
   useEffect(() => {
@@ -147,17 +149,63 @@ const Navbar = () => {
           payload.data?.unreadCount ??
           payload.unread ??
           payload.data?.unread;
+        const unreadItems = items.filter((notice) => !notice.isRead && !notice.read);
         const count = explicitCount == null
-          ? items.filter((notice) => {
-              const currentUserId = user?._id || user?.id;
-              const hasReadBy = Array.isArray(notice.readBy) && notice.readBy.some(
-                (entry) => String(entry?._id || entry) === String(currentUserId)
-              );
-              return !(notice.isRead || notice.read || hasReadBy);
-            }).length
+          ? unreadItems.length
           : Number(explicitCount);
 
         setNotificationCount(Number.isFinite(count) ? Math.max(0, count) : 0);
+
+        // Automatically open the newest unread notice when the student is
+        // logged in and is not already viewing the notifications panel.
+        if (!showNotifications && !selectedNotification) {
+          const nextNotice = unreadItems.find((notice) => {
+            const noticeId = String(notice._id || notice.id || "");
+            return noticeId && !autoPopupShownIdsRef.current.has(noticeId);
+          });
+
+          if (nextNotice) {
+            // Show only the newest notice from the current unread backlog.
+            // Older unread notices remain available from the bell; genuinely
+            // new notices arriving later can still trigger their own popup.
+            unreadItems.forEach((notice) => {
+              const id = String(notice._id || notice.id || "");
+              if (id) autoPopupShownIdsRef.current.add(id);
+            });
+
+            const noticeId = String(nextNotice._id || nextNotice.id);
+            setSelectedNotification(nextNotice);
+            setShowNotifications(true);
+
+            if (autoPopupTimerRef.current) {
+              window.clearTimeout(autoPopupTimerRef.current);
+            }
+
+            // Keep the notice visible for 10 seconds; the student can
+            // still close it manually at any time.
+            autoPopupTimerRef.current = window.setTimeout(() => {
+              setShowNotifications(false);
+              setSelectedNotification(null);
+              autoPopupTimerRef.current = null;
+            }, 10000);
+
+            // Mark it as read just like opening it from the bell panel.
+            try {
+              await axios.post(
+                `${NOTIFICATIONS_API_URL}/${noticeId}/read`,
+                {},
+                { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 }
+              );
+
+              if (isMounted) {
+                setNotificationCount((previous) => Math.max(0, previous - 1));
+                window.dispatchEvent(new Event("notificationsUpdated"));
+              }
+            } catch (markReadError) {
+              console.error("Auto mark notification read failed:", markReadError);
+            }
+          }
+        }
       } catch (error) {
         if (error.response?.status === 401) {
           setNotificationCount(0);
@@ -166,7 +214,7 @@ const Navbar = () => {
     };
 
     loadUnreadNotifications();
-    intervalId = window.setInterval(loadUnreadNotifications, 30000);
+    intervalId = window.setInterval(loadUnreadNotifications, 10000);
 
     const handleNotificationUpdate = () => loadUnreadNotifications();
     window.addEventListener("notificationsUpdated", handleNotificationUpdate);
@@ -178,7 +226,7 @@ const Navbar = () => {
       window.removeEventListener("notificationsUpdated", handleNotificationUpdate);
       window.removeEventListener("storage", handleNotificationUpdate);
     };
-  }, [isLoggedIn]);
+  }, [isLoggedIn, showNotifications, selectedNotification]);
 
   /* =========================================================
      NOTIFICATIONS PANEL
@@ -227,12 +275,29 @@ const Navbar = () => {
   };
 
   const openNotifications = () => {
+    if (autoPopupTimerRef.current) {
+      window.clearTimeout(autoPopupTimerRef.current);
+      autoPopupTimerRef.current = null;
+    }
     setShowNotifications(true);
     setSelectedNotification(null);
     loadNotifications();
   };
 
+  const closeNotifications = () => {
+    if (autoPopupTimerRef.current) {
+      window.clearTimeout(autoPopupTimerRef.current);
+      autoPopupTimerRef.current = null;
+    }
+    setShowNotifications(false);
+    setSelectedNotification(null);
+  };
+
   const openNotificationDetails = async (notice) => {
+    if (autoPopupTimerRef.current) {
+      window.clearTimeout(autoPopupTimerRef.current);
+      autoPopupTimerRef.current = null;
+    }
     setSelectedNotification(notice);
     const token =
       localStorage.getItem("token") ||
@@ -739,6 +804,9 @@ const Navbar = () => {
 
   useEffect(() => {
     return () => {
+      if (autoPopupTimerRef.current) {
+        window.clearTimeout(autoPopupTimerRef.current);
+      }
       if (closeTimeoutRef.current) {
         clearTimeout(closeTimeoutRef.current);
       }
@@ -3047,14 +3115,14 @@ const Navbar = () => {
       {/* NOTIFICATIONS MODAL: implemented in this navbar file; no separate page needed */}
       {showNotifications && (
         <div className="fixed inset-0 z-[180] flex items-center justify-center p-3 sm:p-5" role="dialog" aria-modal="true" aria-label="Student notifications">
-          <button className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-default" aria-label="Close notifications" onClick={() => { setShowNotifications(false); setSelectedNotification(null); }} />
+          <button className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-default" aria-label="Close notifications" onClick={closeNotifications} />
           <div className="relative z-[181] flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-gray-100 bg-[#e9f9f7] px-4 py-4 sm:px-6">
               <div>
                 <h2 className="text-lg font-bold text-gray-900 sm:text-xl">Student Notifications</h2>
                 <p className="mt-1 text-xs text-gray-600 sm:text-sm">{notificationCount} unread notification{notificationCount === 1 ? "" : "s"}</p>
               </div>
-              <button onClick={() => { setShowNotifications(false); setSelectedNotification(null); }} className="rounded-full p-2 text-gray-600 transition hover:bg-white hover:text-gray-900" aria-label="Close"><X size={20} /></button>
+              <button onClick={closeNotifications} className="rounded-full p-2 text-gray-600 transition hover:bg-white hover:text-gray-900" aria-label="Close"><X size={20} /></button>
             </div>
             {selectedNotification ? (
               <div className="overflow-y-auto p-4 sm:p-6">
@@ -3143,7 +3211,7 @@ const Navbar = () => {
               </div>
             )}
             <div className="flex justify-end border-t border-gray-100 px-4 py-3">
-              <button onClick={() => { setShowNotifications(false); setSelectedNotification(null); }} className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Close</button>
+              <button onClick={closeNotifications} className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Close</button>
             </div>
           </div>
         </div>
