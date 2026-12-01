@@ -1936,8 +1936,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
       formData.append("course", branchName);
       formData.append("branch", branchName);
       formData.append("category", uploadForm.category);
-      formData.append("isPremium", uploadForm.isPremium);
-      formData.append("type", uploadForm.type);
+      formData.append("isPremium", "false");
+      formData.append("type", "note");
       formData.append("file", uploadForm.file);
       formData.append("semester", uploadForm.semester);
       formData.append("subject", uploadForm.subject);
@@ -2426,44 +2426,6 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                   />
                 </div>
               </div>
-
-              {isNotes && (
-                <label className="flex items-center gap-3 cursor-pointer p-3 rounded-2xl border-2 border-gray-200 bg-gray-50/70 hover:bg-amber-50/50 hover:border-amber-200 transition-all">
-                  <input
-                    type="checkbox"
-                    name="isPremium"
-                    checked={uploadForm.isPremium}
-                    onChange={handleUploadChange}
-                    className="w-5 h-5 rounded border-gray-300 text-amber-500 focus:ring-amber-400 cursor-pointer"
-                  />
-                  <span className="font-['Inter'] text-sm text-gray-700">
-                    <span className="font-semibold">Premium content</span>
-                    <span className="text-xs text-gray-400 block">Students need to purchase it.</span>
-                  </span>
-                </label>
-              )}
-
-              {isNotes && (
-                <div>
-                  <label className="block text-sm font-['Inter'] font-bold text-gray-800 mb-2">Content type</label>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {["note", "video", "paper"].map((type) => (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => setUploadForm(prev => ({ ...prev, type }))}
-                        className={`py-3 rounded-xl border-2 transition-all duration-300 font-['Inter'] font-semibold text-sm capitalize ${
-                          uploadForm.type === type
-                            ? "border-sky-500 bg-sky-500 text-white shadow-md scale-[1.02]"
-                            : "border-gray-200 bg-white hover:border-sky-300 hover:bg-sky-50 text-gray-700"
-                        }`}
-                      >
-                        {type}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               <button
                 type="submit"
