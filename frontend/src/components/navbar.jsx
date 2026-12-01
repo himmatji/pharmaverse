@@ -45,6 +45,18 @@ const normalizeNotification = (notice) => ({
   readBy: Array.isArray(notice?.readBy) ? notice.readBy : [],
 });
 
+// Determine read state for the currently logged-in user.
+const isNotificationUnreadForUser = (notice, currentUserId) => {
+  const readBy = Array.isArray(notice?.readBy) ? notice.readBy : [];
+  const wasReadByUser = currentUserId
+    ? readBy.some((entry) =>
+        String(entry?._id || entry?.id || entry) === String(currentUserId)
+      )
+    : false;
+
+  return !(notice?.isRead === true || notice?.read === true || wasReadByUser);
+};
+
 const Navbar = () => {
   const [activeBanner, setActiveBanner] = useState(1);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -154,12 +166,17 @@ const Navbar = () => {
           payload.data?.unreadCount ??
           payload.unread ??
           payload.data?.unread;
-        const unreadItems = items.filter((notice) => !notice.isRead && !notice.read);
-        const count = explicitCount == null
-          ? unreadItems.length
-          : Number(explicitCount);
+        const currentUserId = user?._id || user?.id;
+        const unreadItems = items.filter((notice) =>
+          isNotificationUnreadForUser(notice, currentUserId)
+        );
+        const parsedExplicitCount =
+          explicitCount == null ? NaN : Number(explicitCount);
+        const count = Number.isFinite(parsedExplicitCount)
+          ? parsedExplicitCount
+          : unreadItems.length;
 
-        setNotificationCount(Number.isFinite(count) ? Math.max(0, count) : 0);
+        setNotificationCount(Math.max(0, count));
 
         // Automatically open the newest unread notice when the student is
         // logged in and is not already viewing the notifications panel.
@@ -231,10 +248,10 @@ const Navbar = () => {
       window.removeEventListener("notificationsUpdated", handleNotificationUpdate);
       window.removeEventListener("storage", handleNotificationUpdate);
     };
-  }, [isLoggedIn, showNotifications, selectedNotification]);
+  }, [isLoggedIn, user, showNotifications, selectedNotification]);
 
-  // Show a one-time push-notification welcome prompt to each logged-in user
-  // on this browser, unless notifications are already enabled or permission was denied.
+  // Show the one-time welcome prompt after login.
+  // Do not block the popup just because push APIs/service worker are not ready yet.
   useEffect(() => {
     let cancelled = false;
     let timer;
@@ -245,31 +262,40 @@ const Navbar = () => {
         return;
       }
 
-      const userId = user?._id || user?.id || "account";
+      const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
       const seenKey = `pharmaverse_push_prompt_seen_${userId}`;
 
       if (localStorage.getItem(seenKey) === "1") return;
-      if (!("Notification" in window) || Notification.permission === "denied") return;
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
 
+      // If this browser already has an active subscription, mark the prompt as handled.
       try {
-        const registration = await navigator.serviceWorker.getRegistration("/");
-        const subscription = await registration?.pushManager.getSubscription();
+        if (
+          "serviceWorker" in navigator &&
+          "PushManager" in window &&
+          "Notification" in window
+        ) {
+          const registration =
+            (await navigator.serviceWorker.getRegistration("/")) ||
+            (await navigator.serviceWorker.getRegistration());
 
-        if (cancelled) return;
+          const subscription = await registration?.pushManager?.getSubscription();
 
-        if (subscription && Notification.permission === "granted") {
-          setPushEnabled(true);
-          localStorage.setItem(seenKey, "1");
-          return;
+          if (cancelled) return;
+
+          if (subscription && Notification.permission === "granted") {
+            setPushEnabled(true);
+            localStorage.setItem(seenKey, "1");
+            return;
+          }
         }
-
-        timer = window.setTimeout(() => {
-          if (!cancelled) setShowPushWelcome(true);
-        }, 1500);
       } catch (error) {
-        console.error("First-time push prompt check failed:", error);
+        // A failed subscription check must not prevent the welcome popup.
+        console.warn("Could not check existing push subscription:", error);
       }
+
+      timer = window.setTimeout(() => {
+        if (!cancelled) setShowPushWelcome(true);
+      }, 1000);
     };
 
     checkFirstTimePrompt();
@@ -283,7 +309,7 @@ const Navbar = () => {
   // Close the welcome prompt after notifications have been enabled successfully.
   useEffect(() => {
     if (!pushEnabled || !user) return;
-    const userId = user?._id || user?.id || "account";
+    const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
     localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
     setShowPushWelcome(false);
   }, [pushEnabled, user]);
@@ -432,6 +458,13 @@ const Navbar = () => {
       );
 
       setPushEnabled(true);
+      setShowPushWelcome(false);
+      const currentUserId =
+        user?._id || user?.id || user?.email || user?.mobile || "account";
+      localStorage.setItem(
+        `pharmaverse_push_prompt_seen_${currentUserId}`,
+        "1"
+      );
       setPushStatus("Notifications enabled on this device.");
     } catch (error) {
       console.error("Enable push notifications error:", error);
@@ -473,12 +506,9 @@ const Navbar = () => {
       setNotificationItems(items);
       const explicitCount = payload.unreadCount ?? payload.data?.unreadCount ?? payload.unread ?? payload.data?.unread;
       const currentUserId = user?._id || user?.id;
-      const calculatedCount = items.filter((notice) => {
-        const hasReadBy = Array.isArray(notice.readBy) && notice.readBy.some(
-          (entry) => String(entry?._id || entry) === String(currentUserId)
-        );
-        return !(notice.isRead || notice.read || hasReadBy);
-      }).length;
+      const calculatedCount = items.filter((notice) =>
+        isNotificationUnreadForUser(notice, currentUserId)
+      ).length;
       const count = explicitCount == null ? calculatedCount : Number(explicitCount);
       setNotificationCount(Number.isFinite(count) ? Math.max(0, count) : calculatedCount);
     } catch (error) {
@@ -2348,10 +2378,10 @@ const Navbar = () => {
                   }
                 `}
               >
-                <span className="relative inline-flex">
+                <span className="relative inline-flex overflow-visible">
                   <Bell size={18} className="xl:w-5 xl:h-5" />
                   {notificationCount > 0 && (
-                    <span className="absolute -right-2 -top-2 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center leading-none ring-2 ring-white" aria-label={`${notificationCount} unread notifications`}>
+                    <span className="absolute z-20 -right-2 -top-2 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center leading-none ring-2 ring-white shadow-md" aria-label={`${notificationCount} unread notifications`}>
                       {notificationCount > 99 ? "99+" : notificationCount}
                     </span>
                   )}
@@ -3193,10 +3223,10 @@ const Navbar = () => {
                   }
                 `}
               >
-                <span className="relative inline-flex shrink-0">
+                <span className="relative inline-flex shrink-0 overflow-visible">
                   <Bell size={16} className="sm:w-[18px] sm:h-[18px]" />
                   {notificationCount > 0 && (
-                    <span className="absolute -right-2 -top-2 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center leading-none ring-2 ring-white" aria-label={`${notificationCount} unread notifications`}>
+                    <span className="absolute z-20 -right-2 -top-2 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center leading-none ring-2 ring-white shadow-md" aria-label={`${notificationCount} unread notifications`}>
                       {notificationCount > 99 ? "99+" : notificationCount}
                     </span>
                   )}
@@ -3334,7 +3364,7 @@ const Navbar = () => {
             <button
               type="button"
               onClick={() => {
-                const userId = user?._id || user?.id || "account";
+                const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
                 localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
                 setShowPushWelcome(false);
               }}
@@ -3371,7 +3401,7 @@ const Navbar = () => {
             <button
               type="button"
               onClick={() => {
-                const userId = user?._id || user?.id || "account";
+                const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
                 localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
                 setShowPushWelcome(false);
                 setPushError("");
