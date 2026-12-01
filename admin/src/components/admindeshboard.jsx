@@ -1395,7 +1395,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
           totalUsers: Number(data.totalUsers || 0),
           totalPaidPDFs: Number(data.totalPaidPDFs || 0),
           totalPapers: Number(data.totalPapers || 0),
-          totalUploadedPDFs: Number(data.totalUploadedPDFs || 0),
+          totalUploadedPDFs: Number(data.totalUploadedDocuments ?? data.totalUploadedPDFs ?? 0),
           activeSubAdmins: Number(data.activeSubAdmins || 0)
         });
       }
@@ -1521,12 +1521,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
 
       if (latestPdfsRes.status === "fulfilled") {
         const response = latestPdfsRes.value?.data;
-        const uploadedPdfs = Array.isArray(response?.data) ? response.data : [];
-        setLatestUploadedPdfs(
-          [...uploadedPdfs].sort(
-            (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-          )
-        );
+        setLatestUploadedPdfs(Array.isArray(response?.data) ? response.data : []);
       } else {
         setLatestUploadedPdfs([]);
       }
@@ -2659,7 +2654,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 <StatCard title="Total Revenue" value={formatCurrency(revenueStats.totalRevenue)} icon={Wallet} color="from-green-500 to-green-700" />
                 <StatCard title="Active Sub Admins" value={stats.activeSubAdmins} icon={Users} color="from-purple-500 to-purple-700" />
                 <StatCard title="Total Users" value={stats.totalUsers} icon={GraduationCap} color="from-blue-500 to-blue-700" />
-                <StatCard title="Total Uploaded PDFs" value={stats.totalUploadedPDFs} icon={FileText} color="from-orange-500 to-orange-700" />
+                <StatCard title="Total Uploaded Documents" value={stats.totalUploadedPDFs} icon={FileText} color="from-orange-500 to-orange-700" />
                 <StatCard title="Today's Revenue" value={formatCurrency(revenueStats.todayRevenue)} icon={IndianRupee} color="from-emerald-500 to-teal-700" />
               </div>
 
@@ -2720,10 +2715,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                   <div>
                     <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
                       <FileText size={22} className="text-orange-500" />
-                      Last 50 Uploaded PDFs
+                      Last 50 Uploaded Documents
                     </h3>
                     <p className="text-sm text-gray-500 mt-1">
-                      Latest uploads first • Showing {latestUploadedPdfs.length} available PDF{latestUploadedPdfs.length === 1 ? "" : "s"}
+                      Latest uploads first • Showing {latestUploadedPdfs.length} available document{latestUploadedPdfs.length === 1 ? "" : "s"} (Branch uploads + all Interview Material files)
                     </p>
                   </div>
                   <button
@@ -2775,6 +2770,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-3 text-xs text-gray-400">
                                 <span>{pdf.fileName || "File name not recorded"}</span>
                                 {pdf.fileSize && <span>{pdf.fileSize}</span>}
+                                {pdf.fileType && <span>{String(pdf.fileType).split("/").pop().toUpperCase()}</span>}
                                 <span>{pdf.createdAt ? new Date(pdf.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Upload date not recorded"}</span>
                               </div>
                               <p className="text-xs text-gray-500 mt-2">
@@ -2801,7 +2797,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 ) : (
                   <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 py-14 text-center">
                     <FileText size={42} className="mx-auto mb-3 text-gray-300" />
-                    <p className="font-semibold text-gray-600">No PDFs Uploaded Yet</p>
+                    <p className="font-semibold text-gray-600">No Documents Uploaded Yet</p>
                     <p className="text-sm text-gray-400 mt-1">Uploaded PDF details will appear here.</p>
                   </div>
                 )}

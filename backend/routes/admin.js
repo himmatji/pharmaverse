@@ -17,6 +17,18 @@ const Payment = require("../models/Payment");
 const CoursePrice = require("../models/CoursePrice");
 const InterviewMaterial = require("../models/InterviewMaterial");
 
+// Keep uploader metadata available even when older InterviewMaterial schemas
+// do not yet define these optional fields.
+if (!InterviewMaterial.schema.path("uploadedBy")) {
+  InterviewMaterial.schema.add({ uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null } });
+}
+if (!InterviewMaterial.schema.path("uploadedByName")) {
+  InterviewMaterial.schema.add({ uploadedByName: { type: String, default: "" } });
+}
+if (!InterviewMaterial.schema.path("uploadedByRole")) {
+  InterviewMaterial.schema.add({ uploadedByRole: { type: String, default: "" } });
+}
+
 // Notice media/link/target fields are added at runtime for backward compatibility
 // with older Notice.js schemas. Keep Notice.js in sync with these fields.
 if (!Notice.schema.path("imageUrl")) {
@@ -1690,32 +1702,25 @@ router.get(
   adminAuth,
   async (req, res) => {
     try {
-      const pdfFileFilter = {
-        $or: [
-          { fileType: /pdf/i },
-          { fileName: /\.pdf$/i }
-        ]
-      };
-
-      let totalNotes = await Note.countDocuments(pdfFileFilter);
+      let totalNotes = await Note.countDocuments();
       let totalVideos = await Video.countDocuments();
       let totalUsers = await User.countDocuments();
-      let totalPaidPDFs = await PaidPDF.countDocuments(pdfFileFilter);
-      let totalPapers = await Paper.countDocuments(pdfFileFilter);
+      let totalPaidPDFs = await PaidPDF.countDocuments();
+      let totalPapers = await Paper.countDocuments();
+      let totalFreeMaterials = await FreeMaterial.countDocuments();
+      let totalInterviewMaterials = await InterviewMaterial.countDocuments();
 
-      // Preserve the existing course-level restrictions for sub-admins.
+      // Preserve course-level restrictions for sub-admins across all branch uploads.
       if (req.admin.role !== "super_admin") {
         const allowedCourses = req.admin.permissions?.courses || [];
-        const scopedPdfFilter = {
-          ...pdfFileFilter,
-          course: { $in: allowedCourses }
-        };
+        const courseFilter = { course: { $in: allowedCourses } };
 
-        [totalNotes, totalVideos, totalPaidPDFs, totalPapers] = await Promise.all([
-          Note.countDocuments(scopedPdfFilter),
-          Video.countDocuments({ course: { $in: allowedCourses } }),
-          PaidPDF.countDocuments(scopedPdfFilter),
-          Paper.countDocuments(scopedPdfFilter)
+        [totalNotes, totalVideos, totalPaidPDFs, totalPapers, totalFreeMaterials] = await Promise.all([
+          Note.countDocuments(courseFilter),
+          Video.countDocuments(courseFilter),
+          PaidPDF.countDocuments(courseFilter),
+          Paper.countDocuments(courseFilter),
+          FreeMaterial.countDocuments(courseFilter)
         ]);
       }
 
@@ -1723,8 +1728,11 @@ router.get(
         Admin.countDocuments({ role: "sub_admin", isActive: true })
       ]);
 
-      // PDFs/material documents only: Notes + Paid PDFs + Papers.
-      const totalUploadedPDFs = totalNotes + totalPaidPDFs + totalPapers;
+      // Every record uploaded in Branch sections (Notes, Videos, Paid PDFs,
+      // Papers and Free Material) plus every Interview Material file type.
+      const totalUploadedDocuments =
+        totalNotes + totalVideos + totalPaidPDFs + totalPapers +
+        totalFreeMaterials + totalInterviewMaterials;
 
       return res.json({
         success: true,
@@ -1733,7 +1741,11 @@ router.get(
         totalUsers,
         totalPaidPDFs,
         totalPapers,
-        totalUploadedPDFs,
+        totalFreeMaterials,
+        totalInterviewMaterials,
+        totalUploadedDocuments,
+        // Backward-compatible alias for existing dashboard clients.
+        totalUploadedPDFs: totalUploadedDocuments,
         activeSubAdmins
       });
     } catch (error) {
@@ -1769,27 +1781,34 @@ router.get(
         ? { course: { $in: allowedCourses } }
         : {};
 
-      const pdfFilter = {
-        ...courseFilter,
-        $or: [
-          { fileType: /pdf/i },
-          { fileName: /\.pdf$/i }
-        ]
-      };
-
-      const [notes, paidPdfs, papers] = await Promise.all([
-        Note.find(pdfFilter)
+      const [notes, videos, paidPdfs, papers, freeMaterials, interviewMaterials] = await Promise.all([
+        Note.find(courseFilter)
           .select("_id title description course branch mpharmBranch category semester year language subject unit fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
           .sort({ createdAt: -1 })
           .limit(50)
           .lean(),
-        PaidPDF.find(pdfFilter)
+        Video.find(courseFilter)
+          .select("_id title description course branch mpharmBranch category semester year language subject unit fileName fileType fileSize videoUrl createdAt uploadedBy uploadedByName uploadedByRole")
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean(),
+        PaidPDF.find(courseFilter)
           .select("_id title description course branch category semester year language subject fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
           .sort({ createdAt: -1 })
           .limit(50)
           .lean(),
-        Paper.find(pdfFilter)
+        Paper.find(courseFilter)
           .select("_id title description course branch category semester year language subject unit fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean(),
+        FreeMaterial.find(courseFilter)
+          .select("_id title description course branch category semester year language subject unit fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean(),
+        InterviewMaterial.find()
+          .select("_id title description fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
           .sort({ createdAt: -1 })
           .limit(50)
           .lean()
@@ -1797,8 +1816,11 @@ router.get(
 
       const data = [
         ...notes.map((item) => ({ ...item, collection: "Notes" })),
+        ...videos.map((item) => ({ ...item, collection: "Videos" })),
         ...paidPdfs.map((item) => ({ ...item, collection: "Paid PDFs" })),
-        ...papers.map((item) => ({ ...item, collection: "Papers" }))
+        ...papers.map((item) => ({ ...item, collection: "Papers" })),
+        ...freeMaterials.map((item) => ({ ...item, collection: "Free Material" })),
+        ...interviewMaterials.map((item) => ({ ...item, collection: "Interview Material" }))
       ]
         .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
         .slice(0, 50)
@@ -5516,6 +5538,9 @@ router.post(
         fileType: req.file.mimetype || "application/octet-stream",
         fileSize: `${(req.file.size / 1024 / 1024).toFixed(2)} MB`,
         fileData,
+        uploadedBy: req.admin?.id || null,
+        uploadedByName: req.admin?.name || "",
+        uploadedByRole: req.admin?.role || "",
         downloadCount: 0,
         viewCount: 0,
         createdAt: new Date(),
