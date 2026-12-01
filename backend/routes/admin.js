@@ -62,7 +62,8 @@ const normalizeNoticeTarget = (value) => {
 /* =========================================================
    WEB PUSH - ADMIN NOTICE DELIVERY
    Sends a browser push when an admin publishes a notice.
-   User targeting uses User.enrolledCourses.
+   Only users who have logged in at least once and are active are eligible.
+   Course-specific notices additionally check User.enrolledCourses.
 ========================================================= */
 const PUSH_CONFIGURED = Boolean(
   process.env.VAPID_PUBLIC_KEY &&
@@ -100,15 +101,21 @@ const sendNoticePushNotifications = async (notice) => {
 
   try {
     const subscriptions = await PushSubscription.find()
-      .populate("user", "enrolledCourses isActive")
+      .populate("user", "enrolledCourses isActive lastLogin")
       .lean();
 
     const target = normalizePushCourse(notice.target || "all");
     const eligible = subscriptions.filter((subscription) => {
       const user = subscription.user;
-      if (!user || user.isActive === false) return false;
+
+      // Send only to active users who have successfully logged in at least once.
+      if (!user || user.isActive === false || !user.lastLogin) return false;
+
+      // "All Users" means all previously logged-in active users,
+      // regardless of whether they have enrolled in a course.
       if (target === "all") return true;
 
+      // Course-specific notices still require a matching course enrollment.
       const enrolledCourses = Array.isArray(user.enrolledCourses)
         ? user.enrolledCourses
         : [];
@@ -6202,6 +6209,10 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
 ========================================================= */
 
 module.exports = router;
+
+
+
+
 
 
 
