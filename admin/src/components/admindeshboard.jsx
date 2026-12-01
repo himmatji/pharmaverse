@@ -979,6 +979,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   const [showModal, setShowModal] = useState({ type: null, open: false });
   const [uploading, setUploading] = useState(false);
   const [popularContent, setPopularContent] = useState([]);
+  const [latestUploadedPdfs, setLatestUploadedPdfs] = useState([]);
   const [recentActivities, setRecentActivities] = useState([]);
   const [revenueStats, setRevenueStats] = useState({
     monthlyRevenue: 0,
@@ -1368,7 +1369,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         weeklyRes,
         pricesRes,
         studentPurchasesRes,
-        monthlyRevenueRes
+        monthlyRevenueRes,
+        latestPdfsRes
       ] = await Promise.allSettled([
         axios.get(`${API_URL}/stats`, { headers }),
         axios.get(`${API_URL}/notes`, { headers }),
@@ -1381,7 +1383,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         axios.get(`${API_URL}/weekly-performance`, { headers }),
         axios.get(`${API_URL}/course-prices`, { headers }),
         axios.get(`${API_URL}/student-purchase-summary`, { headers }),
-        axios.get(`${API_URL}/monthly-revenue-history`, { headers })
+        axios.get(`${API_URL}/monthly-revenue-history`, { headers }),
+        axios.get(`${API_URL}/latest-uploaded-pdfs`, { headers })
       ]);
 
       if (statsRes.status === "fulfilled") {
@@ -1514,6 +1517,13 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         setMonthlyRevenue(Array.isArray(response?.months) ? response.months : []);
       } else {
         setMonthlyRevenue([]);
+      }
+
+      if (latestPdfsRes.status === "fulfilled") {
+        const response = latestPdfsRes.value?.data;
+        setLatestUploadedPdfs(Array.isArray(response?.data) ? response.data : []);
+      } else {
+        setLatestUploadedPdfs([]);
       }
 
       if (studentPurchasesRes.status === "fulfilled") {
@@ -2700,29 +2710,97 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 </div>
               </div>
 
-              <EnhancedCard title="Popular Content" icon={Star} color="from-yellow-500 to-amber-700">
-                <div className="mt-2 space-y-2">
-                  {popularContent.length > 0 ? (
-                    popularContent.slice(0, 5).map((item, index) => (
-                      <div key={item._id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl hover:bg-yellow-50 transition-all duration-300">
-                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-white font-bold text-sm flex-shrink-0 ${index === 0 ? 'bg-yellow-500' : index === 1 ? 'bg-gray-400' : 'bg-amber-500'}`}>
-                          {index + 1}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-semibold text-gray-800 text-sm truncate">{item.title}</p>
-                          <p className="text-xs text-gray-500">{item.course} • {item.views || 0} views</p>
-                        </div>
-                        <Eye size={14} className="text-gray-400 flex-shrink-0" />
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-center text-gray-500 py-8">
-                      <Star size={40} className="mx-auto mb-2 text-gray-300" />
-                      <p className="text-sm">No popular content yet</p>
-                    </div>
-                  )}
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-lg border border-gray-100 mb-8">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                  <div>
+                    <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                      <FileText size={22} className="text-orange-500" />
+                      Last 50 Uploaded PDFs
+                    </h3>
+                    <p className="text-sm text-gray-500 mt-1">
+                      Latest uploads first • Showing {latestUploadedPdfs.length} available PDF{latestUploadedPdfs.length === 1 ? "" : "s"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={fetchAllData}
+                    className="p-2 rounded-xl hover:bg-gray-100 text-gray-500"
+                    title="Refresh uploaded PDFs"
+                  >
+                    <RefreshCw size={18} />
+                  </button>
                 </div>
-              </EnhancedCard>
+
+                {latestUploadedPdfs.length > 0 ? (
+                  <div className="space-y-3">
+                    {latestUploadedPdfs.map((pdf, index) => (
+                      <div
+                        key={`${pdf.collection || "pdf"}-${pdf._id}`}
+                        className="relative rounded-2xl border border-gray-100 bg-gradient-to-r from-white to-slate-50 p-4 sm:p-5 hover:border-orange-200 hover:shadow-md transition-all"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center flex-shrink-0">
+                              <FileText size={20} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className="font-bold text-gray-800 break-words">
+                                  {pdf.title || pdf.fileName || "Untitled PDF"}
+                                </h4>
+                                <span className="text-[10px] font-bold uppercase tracking-wide rounded-full bg-orange-50 text-orange-700 px-2 py-1">
+                                  {pdf.collection || "PDF"}
+                                </span>
+                              </div>
+                              <p className="text-xs text-gray-500 mt-1 break-words">
+                                {[
+                                  pdf.course || pdf.branch,
+                                  pdf.category,
+                                  pdf.semester ? `Semester ${pdf.semester}` : "",
+                                  pdf.year,
+                                  pdf.language,
+                                  pdf.mpharmBranch,
+                                  pdf.subject ? `Subject: ${pdf.subject}` : "",
+                                  pdf.unit ? `Unit ${pdf.unit}` : ""
+                                ].filter(Boolean).join(" • ") || "Course details not recorded"}
+                              </p>
+                              {pdf.description && (
+                                <p className="text-xs text-gray-400 mt-2 line-clamp-2">{pdf.description}</p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-3 text-xs text-gray-400">
+                                <span>{pdf.fileName || "File name not recorded"}</span>
+                                {pdf.fileSize && <span>{pdf.fileSize}</span>}
+                                <span>{pdf.createdAt ? new Date(pdf.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Upload date not recorded"}</span>
+                              </div>
+                              <p className="text-xs text-gray-500 mt-2">
+                                Uploaded by: <span className="font-semibold text-gray-700">{pdf.uploadedByName || "Uploader name not recorded"}</span>
+                                {pdf.uploadedByRole ? ` • ${pdf.uploadedByRole.replace("_", " ")}` : ""}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="sm:max-w-[230px] sm:text-right sm:ml-3 flex-shrink-0">
+                            <span className="inline-flex rounded-lg bg-slate-100 border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600">
+                              #{index + 1}
+                            </span>
+                            <div className="mt-2 rounded-xl bg-indigo-50 border border-indigo-100 px-3 py-2">
+                              <p className="text-[9px] uppercase tracking-wider font-bold text-indigo-500">Uploader ID</p>
+                              <p className="text-[11px] font-mono font-semibold text-indigo-800 break-all">
+                                {pdf.uploadedBy || "Not recorded for older upload"}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 py-14 text-center">
+                    <FileText size={42} className="mx-auto mb-3 text-gray-300" />
+                    <p className="font-semibold text-gray-600">No PDFs Uploaded Yet</p>
+                    <p className="text-sm text-gray-400 mt-1">Uploaded PDF details will appear here.</p>
+                  </div>
+                )}
+              </div>
             </div>
           );
         })()}

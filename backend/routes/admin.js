@@ -124,6 +124,19 @@ if (!Note.schema.path("isDirectFile")) {
   });
 }
 
+// Track the admin/sub-admin who uploaded each content file.
+// Runtime schema additions preserve compatibility with existing model files.
+const addUploaderFields = (model) => {
+  if (!model.schema.path("uploadedBy")) {
+    model.schema.add({
+      uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      uploadedByName: { type: String, default: "" },
+      uploadedByRole: { type: String, default: "" }
+    });
+  }
+};
+[Note, PaidPDF, Paper].forEach(addUploaderFields);
+
 if (!Note.schema.path("filePath")) {
   Note.schema.add({
     filePath: { type: String, default: "" }
@@ -900,7 +913,10 @@ router.post(
           downloadCount: 0,
           views: 0,
           createdAt: new Date(),
-          updatedAt: new Date()
+          updatedAt: new Date(),
+          uploadedBy: req.admin?.id || null,
+          uploadedByName: req.admin?.name || "",
+          uploadedByRole: req.admin?.role || ""
         };
 
         const directContent = await Note.create(directData);
@@ -1112,7 +1128,16 @@ router.post(
           new Date(),
 
         updatedAt:
-          new Date()
+          new Date(),
+
+        uploadedBy:
+          req.admin?.id || null,
+
+        uploadedByName:
+          req.admin?.name || "",
+
+        uploadedByRole:
+          req.admin?.role || ""
       };
 
       const newContent =
@@ -1713,6 +1738,81 @@ router.get(
 /* =========================================================
    ADMIN DASHBOARD ANALYTICS
 ========================================================= */
+
+// Latest 50 uploaded PDF records across Notes, Paid PDFs and Papers.
+// Older records without uploader metadata are returned with empty uploader fields.
+router.get(
+  "/latest-uploaded-pdfs",
+  adminAuth,
+  async (req, res) => {
+    try {
+      const allowedCourses = req.admin?.role === "super_admin"
+        ? null
+        : (req.admin?.permissions?.courses || []);
+
+      if (allowedCourses && allowedCourses.length === 0) {
+        return res.json({ success: true, data: [], count: 0 });
+      }
+
+      const courseFilter = allowedCourses
+        ? { course: { $in: allowedCourses } }
+        : {};
+
+      const pdfFilter = {
+        ...courseFilter,
+        $or: [
+          { fileType: /pdf/i },
+          { fileName: /\\.pdf$/i }
+        ]
+      };
+
+      const [notes, paidPdfs, papers] = await Promise.all([
+        Note.find(pdfFilter)
+          .select("_id title description course branch mpharmBranch category semester year language subject unit fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean(),
+        PaidPDF.find(courseFilter)
+          .select("_id title description course branch category semester year language subject fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean(),
+        Paper.find(pdfFilter)
+          .select("_id title description course branch category semester year language subject unit fileName fileType fileSize createdAt uploadedBy uploadedByName uploadedByRole")
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean()
+      ]);
+
+      const data = [
+        ...notes.map((item) => ({ ...item, collection: "Notes" })),
+        ...paidPdfs.map((item) => ({ ...item, collection: "Paid PDFs" })),
+        ...papers.map((item) => ({ ...item, collection: "Papers" }))
+      ]
+        .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+        .slice(0, 50)
+        .map((item) => ({
+          ...item,
+          uploadedBy: item.uploadedBy ? String(item.uploadedBy) : "",
+          uploadedByName: item.uploadedByName || "",
+          uploadedByRole: item.uploadedByRole || ""
+        }));
+
+      return res.json({
+        success: true,
+        data,
+        count: data.length,
+        limit: 50
+      });
+    } catch (error) {
+      console.error("Latest uploaded PDFs error:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to fetch latest uploaded PDFs"
+      });
+    }
+  }
+);
 
 router.get(
   "/popular-content",
