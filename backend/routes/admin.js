@@ -5855,6 +5855,89 @@ router.get("/student-purchase-summary", adminAuth, async (req, res) => {
 });
 
 /* =========================================================
+   LAST FOUR MONTHS REVENUE + PAYMENT HISTORY
+   India Standard Time month boundaries; successful payments only.
+========================================================= */
+router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit"
+    }).formatToParts(new Date());
+    const currentYear = Number(parts.find((part) => part.type === "year")?.value);
+    const currentMonth = Number(parts.find((part) => part.type === "month")?.value);
+
+    const months = [];
+    for (let offset = 0; offset < 4; offset += 1) {
+      const absoluteMonth = currentYear * 12 + (currentMonth - 1) - offset;
+      const year = Math.floor(absoluteMonth / 12);
+      const month = (absoluteMonth % 12) + 1;
+      const monthText = String(month).padStart(2, "0");
+      const nextAbsoluteMonth = absoluteMonth + 1;
+      const nextYear = Math.floor(nextAbsoluteMonth / 12);
+      const nextMonth = (nextAbsoluteMonth % 12) + 1;
+      months.push({
+        key: `${year}-${monthText}`,
+        label: new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "Asia/Kolkata" })
+          .format(new Date(`${year}-${monthText}-01T00:00:00+05:30`)),
+        start: new Date(`${year}-${monthText}-01T00:00:00+05:30`),
+        end: new Date(`${nextYear}-${String(nextMonth).padStart(2, "0")}-01T00:00:00+05:30`)
+      });
+    }
+
+    const earliestStart = months[months.length - 1].start;
+    const payments = await Payment.find({
+      status: "success",
+      updatedAt: { $gte: earliestStart, $lt: months[0].end }
+    })
+      .select("userId orderId paymentId amount productType productId productTitle course category semester year language specialization contentKey createdAt updatedAt status")
+      .populate({ path: "userId", select: "name email mobile" })
+      .sort({ updatedAt: -1, createdAt: -1 })
+      .lean();
+
+    const result = months.map((month) => {
+      const monthPayments = payments.filter((payment) => {
+        const paidAt = payment.updatedAt || payment.createdAt;
+        return paidAt && paidAt >= month.start && paidAt < month.end;
+      }).map((payment) => {
+        const student = payment.userId || {};
+        return {
+          paymentRecordId: String(payment._id),
+          studentId: student._id ? String(student._id) : "",
+          studentName: student.name || "Unknown Student",
+          email: student.email || "",
+          mobile: student.mobile || "",
+          amount: Number(payment.amount || 0),
+          status: payment.status,
+          productType: payment.productType || "",
+          productTitle: payment.productTitle || "",
+          course: payment.course || "",
+          category: payment.category || "",
+          semester: payment.semester || null,
+          year: payment.year || null,
+          language: payment.language || "",
+          specialization: payment.specialization || "",
+          paymentId: payment.paymentId || "",
+          orderId: payment.orderId || "",
+          paidAt: payment.updatedAt || payment.createdAt || null
+        };
+      });
+      return {
+        key: month.key,
+        label: month.label,
+        totalRevenue: Number(monthPayments.reduce((sum, payment) => sum + payment.amount, 0).toFixed(2)),
+        transactionCount: monthPayments.length,
+        payments: monthPayments
+      };
+    });
+
+    return res.json({ success: true, months: result });
+  } catch (error) {
+    console.error("Monthly revenue history error:", error);
+    return res.status(500).json({ success: false, message: "Unable to load monthly revenue history" });
+  }
+});
+
+/* =========================================================
    FINAL EXPORT
 ========================================================= */
 

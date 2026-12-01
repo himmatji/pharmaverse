@@ -1000,6 +1000,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   ]);
   const [studentPurchaseSummary, setStudentPurchaseSummary] = useState([]);
   const [selectedPurchaseStudent, setSelectedPurchaseStudent] = useState(null);
+  const [monthlyRevenue, setMonthlyRevenue] = useState([]);
+  const [selectedRevenueMonth, setSelectedRevenueMonth] = useState(null);
 
   const [coursePrices, setCoursePrices] = useState({
     "B.Pharm": { price: 99, discount: 0 },
@@ -1365,7 +1367,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         revenueRes,
         weeklyRes,
         pricesRes,
-        studentPurchasesRes
+        studentPurchasesRes,
+        monthlyRevenueRes
       ] = await Promise.allSettled([
         axios.get(`${API_URL}/stats`, { headers }),
         axios.get(`${API_URL}/notes`, { headers }),
@@ -1377,7 +1380,8 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         axios.get(`${API_URL}/revenue-stats`, { headers }),
         axios.get(`${API_URL}/weekly-performance`, { headers }),
         axios.get(`${API_URL}/course-prices`, { headers }),
-        axios.get(`${API_URL}/student-purchase-summary`, { headers })
+        axios.get(`${API_URL}/student-purchase-summary`, { headers }),
+        axios.get(`${API_URL}/monthly-revenue-history`, { headers })
       ]);
 
       if (statsRes.status === "fulfilled") {
@@ -1503,6 +1507,13 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
             });
           }
         }
+      }
+
+      if (monthlyRevenueRes.status === "fulfilled") {
+        const response = monthlyRevenueRes.value?.data;
+        setMonthlyRevenue(Array.isArray(response?.months) ? response.months : []);
+      } else {
+        setMonthlyRevenue([]);
       }
 
       if (studentPurchasesRes.status === "fulfilled") {
@@ -2637,25 +2648,28 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 <StatCard title="Today's Revenue" value={formatCurrency(revenueStats.todayRevenue)} icon={IndianRupee} color="from-emerald-500 to-teal-700" />
               </div>
 
-              <div className="grid lg:grid-cols-2 gap-6 mb-8">
-                <div className="bg-white rounded-2xl p-6 shadow-lg border border-gray-100">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-green-100 rounded-xl"><Wallet size={24} className="text-green-600" /></div>
-                      <div>
-                        <p className="text-gray-500 text-sm font-medium">Monthly Revenue</p>
-                        <p className="text-3xl font-bold text-gray-800">{formatCurrency(revenueStats.monthlyRevenue)}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5 mb-8">
+                {monthlyRevenue.map((month, index) => {
+                  const themes = [
+                    { icon: "from-emerald-500 to-teal-600", soft: "bg-emerald-50", text: "text-emerald-700", ring: "hover:border-emerald-200" },
+                    { icon: "from-blue-500 to-indigo-600", soft: "bg-blue-50", text: "text-blue-700", ring: "hover:border-blue-200" },
+                    { icon: "from-violet-500 to-purple-600", soft: "bg-violet-50", text: "text-violet-700", ring: "hover:border-violet-200" },
+                    { icon: "from-orange-500 to-rose-500", soft: "bg-orange-50", text: "text-orange-700", ring: "hover:border-orange-200" }
+                  ];
+                  const theme = themes[index % themes.length];
+                  return (
+                    <button key={month.key} type="button" onClick={() => setSelectedRevenueMonth(month)} className={`group relative overflow-hidden text-left bg-white rounded-2xl p-5 shadow-md border border-gray-100 ${theme.ring} hover:shadow-xl hover:-translate-y-1 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-300`}>
+                      <div className="absolute -right-7 -top-8 w-28 h-28 rounded-full bg-gray-50 group-hover:scale-125 transition-transform duration-300" />
+                      <div className="relative flex items-center justify-between gap-3">
+                        <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${theme.icon} flex items-center justify-center shadow-lg`}><Wallet size={23} className="text-white" /></div>
+                        <span className={`px-3 py-1 rounded-full text-xs font-bold ${theme.soft} ${theme.text}`}>{month.transactionCount} payments</span>
                       </div>
-                    </div>
-                    <div className={`px-3 py-1 rounded-full text-sm font-semibold ${revenueStats.revenueGrowth >= 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                      {revenueStats.revenueGrowth >= 0 ? '↑' : '↓'} {Math.abs(revenueStats.revenueGrowth)}%
-                    </div>
-                  </div>
-                  <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full bg-gradient-to-r from-green-400 to-emerald-500" style={{ width: `${Math.min((revenueStats.monthlyRevenue / 100000) * 100, 100)}%` }}></div>
-                  </div>
-                  <p className="text-gray-400 text-sm mt-2">Successful payments • Real-time analytics</p>
-                </div>
+                      <p className="relative mt-5 text-sm font-semibold text-gray-500">{month.label}</p>
+                      <p className="relative mt-1 text-3xl font-extrabold tracking-tight text-gray-900">{formatCurrency(month.totalRevenue)}</p>
+                      <div className="relative mt-4 flex items-center justify-between border-t border-gray-100 pt-3"><span className="text-xs text-gray-400">Successful payments</span><span className={`text-xs font-bold ${theme.text}`}>View history →</span></div>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-lg border border-gray-100 mb-8">
@@ -2713,6 +2727,27 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
           );
         })()}
       </div>
+
+      {selectedRevenueMonth && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5">
+          <button type="button" aria-label="Close monthly payment history" className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm" onClick={() => setSelectedRevenueMonth(null)} />
+          <div className="relative w-full max-w-6xl max-h-[92vh] overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 p-5 sm:p-6 bg-gradient-to-r from-slate-50 to-white">
+              <div><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Monthly payment report</p><h3 className="mt-1 text-2xl font-extrabold text-gray-900">{selectedRevenueMonth.label}</h3><p className="mt-1 text-sm text-gray-500">{selectedRevenueMonth.transactionCount} successful transactions</p></div>
+              <button type="button" onClick={() => setSelectedRevenueMonth(null)} className="p-2 rounded-xl hover:bg-gray-100 text-gray-500"><X size={21} /></button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-5 sm:p-6 pb-2">
+              <div className="rounded-2xl bg-emerald-50 p-4"><p className="text-xs font-semibold text-emerald-700">TOTAL REVENUE</p><p className="mt-1 text-2xl font-extrabold text-emerald-800">{formatCurrency(selectedRevenueMonth.totalRevenue)}</p></div>
+              <div className="rounded-2xl bg-indigo-50 p-4"><p className="text-xs font-semibold text-indigo-700">SUCCESSFUL PAYMENTS</p><p className="mt-1 text-2xl font-extrabold text-indigo-800">{selectedRevenueMonth.transactionCount}</p></div>
+            </div>
+            <div className="max-h-[58vh] overflow-auto p-5 sm:p-6 pt-3">
+              {selectedRevenueMonth.payments?.length ? (
+                <div className="overflow-x-auto rounded-2xl border border-gray-100"><table className="w-full min-w-[900px] text-left"><thead className="sticky top-0 bg-gray-50"><tr className="text-xs uppercase tracking-wide text-gray-500"><th className="p-3">Student</th><th className="p-3">Course / Purchase</th><th className="p-3">Amount</th><th className="p-3">Payment ID</th><th className="p-3">Order ID</th><th className="p-3">Date &amp; Time</th></tr></thead><tbody>{selectedRevenueMonth.payments.map((payment) => <tr key={payment.paymentRecordId} className="border-t border-gray-100 align-top"><td className="p-3"><p className="font-semibold text-gray-800">{payment.studentName}</p><p className="text-xs text-gray-500">{payment.email || payment.mobile || "Contact not available"}</p>{payment.email && payment.mobile && <p className="text-xs text-gray-500">{payment.mobile}</p>}</td><td className="p-3"><p className="font-medium text-gray-800">{payment.productTitle || payment.productType || "Purchase"}</p><p className="mt-1 text-xs text-indigo-700">{[payment.course, payment.category, payment.semester ? `Semester ${payment.semester}` : "", payment.year ? `Year ${payment.year}` : "", payment.language, payment.specialization].filter(Boolean).join(" • ") || "Details not recorded"}</p></td><td className="p-3 font-bold text-gray-900">{formatCurrency(payment.amount)}</td><td className="p-3 text-xs text-gray-500 break-all">{payment.paymentId || "—"}</td><td className="p-3 text-xs text-gray-500 break-all">{payment.orderId || "—"}</td><td className="p-3 text-xs text-gray-600 whitespace-nowrap">{payment.paidAt ? new Date(payment.paidAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td></tr>)}</tbody></table></div>
+              ) : <div className="py-14 text-center text-gray-400">No successful payments found for this month.</div>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {selectedPurchaseStudent && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-5">
