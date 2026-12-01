@@ -989,7 +989,7 @@ router.post(
       }
 
       const semesterNumber = Number.parseInt(semester, 10);
-      const unitNumber = Number.parseInt(unit, 10);
+      const unitNumber = Number(unit);
 
       if (!isDPharm && !isPharmD) {
         if (!Number.isInteger(semesterNumber) || semesterNumber <= 0) {
@@ -1005,7 +1005,7 @@ router.post(
         return res.status(400).json({
           success: false,
           message:
-            "Invalid unit. Please select Unit 1, Unit 2, etc."
+            "Invalid unit. Enter a positive whole number (e.g. 9)."
         });
       }
 

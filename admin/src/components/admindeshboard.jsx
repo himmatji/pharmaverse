@@ -1900,8 +1900,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
       return;
     }
 
-    if (isNotes && !uploadForm.unit) {
-      alert("Please select a unit");
+    const unitNumber = Number(uploadForm.unit);
+    if (isNotes && (!Number.isSafeInteger(unitNumber) || unitNumber <= 0)) {
+      alert("Please enter a valid positive whole unit number (e.g. 9)");
       return;
     }
 
@@ -1956,7 +1957,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
       formData.append("description", uploadForm.description.trim());
 
       if (isNotes) {
-        formData.append("unit", uploadForm.unit);
+        formData.append("unit", String(unitNumber));
         formData.append("units", JSON.stringify(uploadForm.units));
       } else {
         formData.append("isDirectFile", "true");
@@ -2338,22 +2339,28 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                       <span className="text-xs font-['Inter'] font-bold text-emerald-600">Unit {uploadForm.unit} selected</span>
                     )}
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-                    {[1, 2, 3, 4, 5, 6, 7, 8].map((unitNum) => (
-                      <button
-                        key={unitNum}
-                        type="button"
-                        disabled={!uploadForm.subject}
-                        onClick={() => setUploadForm(prev => ({ ...prev, unit: unitNum }))}
-                        className={`py-3 px-2 rounded-xl border-2 transition-all duration-300 font-['Inter'] font-bold text-sm ${
-                          uploadForm.unit === unitNum
-                            ? "border-emerald-500 bg-emerald-500 text-white shadow-lg scale-[1.03]"
-                            : "border-gray-200 bg-white hover:border-emerald-300 hover:bg-emerald-50 text-gray-700"
-                        } disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:border-gray-200`}
-                      >
-                        Unit {unitNum}
-                      </button>
-                    ))}
+                  <div className="relative">
+                    <input
+                      id="upload-unit-number"
+                      type="number"
+                      min="1"
+                      step="1"
+                      inputMode="numeric"
+                      value={uploadForm.unit}
+                      disabled={!uploadForm.subject}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setUploadForm((prev) => ({ ...prev, unit: value }));
+                      }}
+                      onKeyDown={(e) => {
+                        if (["e", "E", "+", "-", "."].includes(e.key)) e.preventDefault();
+                      }}
+                      placeholder="Enter unit number (e.g. 9)"
+                      className="w-full px-4 py-3.5 rounded-2xl border-2 border-gray-200 bg-white text-gray-800 font-['Inter'] text-sm font-semibold outline-none transition-all focus:border-emerald-400 focus:ring-4 focus:ring-emerald-50 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
+                    />
+                    <p className="text-xs text-gray-500 font-['Inter'] mt-2">
+                      Enter any positive whole number, such as 1, 8, 9, 10 or 15.
+                    </p>
                   </div>
                 </div>
               )}
