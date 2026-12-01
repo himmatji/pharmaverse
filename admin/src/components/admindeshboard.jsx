@@ -1521,7 +1521,13 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
 
       if (latestPdfsRes.status === "fulfilled") {
         const response = latestPdfsRes.value?.data;
-        setLatestUploadedPdfs(Array.isArray(response?.data) ? response.data : []);
+        setLatestUploadedPdfs(
+          (Array.isArray(response?.data) ? response.data : []).slice().sort((a, b) => {
+            const dateA = new Date(a?.createdAt || 0).getTime();
+            const dateB = new Date(b?.createdAt || 0).getTime();
+            return dateB - dateA;
+          })
+        );
       } else {
         setLatestUploadedPdfs([]);
       }
@@ -2738,7 +2744,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                         key={`${pdf.collection || "pdf"}-${pdf._id}`}
                         className="relative rounded-2xl border border-gray-100 bg-gradient-to-r from-white to-slate-50 p-4 sm:p-5 hover:border-orange-200 hover:shadow-md transition-all"
                       >
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="flex items-start gap-3">
                           <div className="flex items-start gap-3 min-w-0">
                             <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center flex-shrink-0">
                               <FileText size={20} />
@@ -2774,34 +2780,6 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                                 )}
                                 <span>{pdf.createdAt ? new Date(pdf.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Upload date not recorded"}</span>
                               </div>
-                              <p className="text-xs text-gray-500 mt-2">
-                                Uploaded by: <span className="font-semibold text-gray-700">{pdf.uploadedByName || "Uploader name not recorded"}</span>
-                                {pdf.uploadedByRole ? ` • ${pdf.uploadedByRole.replace("_", " ")}` : ""}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="sm:max-w-[230px] sm:text-right sm:ml-3 flex-shrink-0">
-                            <span className="inline-flex rounded-lg bg-slate-100 border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600">
-                              #{index + 1}
-                            </span>
-                            <div className="mt-2 rounded-xl bg-indigo-50 border border-indigo-100 px-3 py-2">
-                              <p className="text-[9px] uppercase tracking-wider font-bold text-indigo-500">
-                                {pdf.uploadedBy ? "Uploader ID" : "Upload Record"}
-                              </p>
-                              {pdf.uploadedBy ? (
-                                <p className="text-[11px] font-mono font-semibold text-indigo-800 break-all">
-                                  {pdf.uploadedBy}
-                                </p>
-                              ) : (
-                                <p className="text-[11px] font-semibold text-indigo-800">
-                                  Legacy upload
-                                </p>
-                              )}
-                              {!pdf.uploadedBy && (
-                                <p className="text-[10px] text-indigo-500 mt-1">
-                                  Uploader ID was not saved when this file was uploaded.
-                                </p>
-                              )}
                             </div>
                           </div>
                         </div>
