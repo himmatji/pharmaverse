@@ -3,24 +3,11 @@ const mongoose = require("mongoose");
 const noteSchema = new mongoose.Schema(
   {
     // ================= BASIC INFORMATION =================
-    title: {
-      type: String,
-      required: true,
-      trim: true
-    },
-
-    description: {
-      type: String,
-      default: ""
-    },
+    title: { type: String, required: true, trim: true },
+    description: { type: String, default: "" },
 
     // ================= COURSE / BRANCH =================
-    course: {
-      type: String,
-      required: true,
-      trim: true
-    },
-
+    course: { type: String, required: true, trim: true },
     branch: { type: String, default: "", trim: true },
     mpharmBranch: { type: String, default: "", trim: true },
 
@@ -53,6 +40,15 @@ const noteSchema = new mongoose.Schema(
     },
     isDirectFile: { type: Boolean, default: false },
     filePath: { type: String, default: "" },
+
+    // ================= UPLOADER INFORMATION =================
+    uploadedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null
+    },
+    uploadedByName: { type: String, default: "", trim: true },
+    uploadedByRole: { type: String, default: "", trim: true },
 
     // ================= VIDEO URL =================
     videoUrl: { type: String, default: "" },
@@ -92,6 +88,7 @@ noteSchema.index({ course: 1, category: 1 });
 noteSchema.index({ course: 1, category: 1, isDirectFile: 1, semester: 1, subject: 1 });
 noteSchema.index({ isPremium: 1 });
 noteSchema.index({ createdAt: -1 });
+noteSchema.index({ uploadedBy: 1, createdAt: -1 });
 
 // ================= VIRTUAL: UNIT NAME =================
 noteSchema.virtual("unitName").get(function () {

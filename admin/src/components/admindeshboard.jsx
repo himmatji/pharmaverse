@@ -2746,7 +2746,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
                                 <h4 className="font-bold text-gray-800 break-words">
-                                  {pdf.title || pdf.fileName || "Untitled PDF"}
+                                  {pdf.fileName || pdf.title || "Untitled File"}
                                 </h4>
                                 <span className="text-[10px] font-bold uppercase tracking-wide rounded-full bg-orange-50 text-orange-700 px-2 py-1">
                                   {pdf.collection || "PDF"}
@@ -2768,9 +2768,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                                 <p className="text-xs text-gray-400 mt-2 line-clamp-2">{pdf.description}</p>
                               )}
                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-3 text-xs text-gray-400">
-                                <span>{pdf.fileName || "File name not recorded"}</span>
                                 {pdf.fileSize && <span>{pdf.fileSize}</span>}
-                                {pdf.fileType && <span>{String(pdf.fileType).split("/").pop().toUpperCase()}</span>}
+                                {pdf.fileName && pdf.fileName.includes(".") && (
+                                  <span>{pdf.fileName.split(".").pop().toUpperCase()} FILE</span>
+                                )}
                                 <span>{pdf.createdAt ? new Date(pdf.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Upload date not recorded"}</span>
                               </div>
                               <p className="text-xs text-gray-500 mt-2">
@@ -3134,6 +3135,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     </div>
   );
 };
+
+
+
 
 
 
