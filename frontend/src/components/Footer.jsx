@@ -442,7 +442,7 @@ const Footer = () => {
                 </div>
 
                 <a
-                  href="https://t.me/PharmaVerse_official"
+                  href="https://t.me/PharmacyEbookbyPharmaverse"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="footer-telegram-link text-xs sm:text-sm font-semibold hover:underline transition-all duration-300 text-center md:text-left"
@@ -594,5 +594,8 @@ const Footer = () => {
     </>
   );
 };
+
+
+
 
 export default Footer;
