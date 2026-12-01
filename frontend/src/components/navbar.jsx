@@ -66,6 +66,7 @@ const Navbar = () => {
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushStatus, setPushStatus] = useState("");
   const [pushError, setPushError] = useState("");
+  const [showPushWelcome, setShowPushWelcome] = useState(false);
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -231,6 +232,61 @@ const Navbar = () => {
       window.removeEventListener("storage", handleNotificationUpdate);
     };
   }, [isLoggedIn, showNotifications, selectedNotification]);
+
+  // Show a one-time push-notification welcome prompt to each logged-in user
+  // on this browser, unless notifications are already enabled or permission was denied.
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+
+    const checkFirstTimePrompt = async () => {
+      if (!isLoggedIn || !user) {
+        setShowPushWelcome(false);
+        return;
+      }
+
+      const userId = user?._id || user?.id || "account";
+      const seenKey = `pharmaverse_push_prompt_seen_${userId}`;
+
+      if (localStorage.getItem(seenKey) === "1") return;
+      if (!("Notification" in window) || Notification.permission === "denied") return;
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+
+      try {
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        const subscription = await registration?.pushManager.getSubscription();
+
+        if (cancelled) return;
+
+        if (subscription && Notification.permission === "granted") {
+          setPushEnabled(true);
+          localStorage.setItem(seenKey, "1");
+          return;
+        }
+
+        timer = window.setTimeout(() => {
+          if (!cancelled) setShowPushWelcome(true);
+        }, 1500);
+      } catch (error) {
+        console.error("First-time push prompt check failed:", error);
+      }
+    };
+
+    checkFirstTimePrompt();
+
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [isLoggedIn, user]);
+
+  // Close the welcome prompt after notifications have been enabled successfully.
+  useEffect(() => {
+    if (!pushEnabled || !user) return;
+    const userId = user?._id || user?.id || "account";
+    localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
+    setShowPushWelcome(false);
+  }, [pushEnabled, user]);
 
   // Keep the toggle in sync with this browser/device subscription.
   useEffect(() => {
@@ -3270,6 +3326,63 @@ const Navbar = () => {
           </div>
         )}
       </nav>
+
+      {/* FIRST-TIME PUSH NOTIFICATION WELCOME POPUP */}
+      {showPushWelcome && isLoggedIn && (
+        <div className="fixed inset-0 z-[190] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Enable PharmaVerse notifications">
+          <div className="relative w-full max-w-md overflow-hidden rounded-3xl bg-white p-6 text-center shadow-2xl sm:p-8">
+            <button
+              type="button"
+              onClick={() => {
+                const userId = user?._id || user?.id || "account";
+                localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
+                setShowPushWelcome(false);
+              }}
+              className="absolute right-4 top-4 rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+              aria-label="Close"
+            >
+              <X size={20} />
+            </button>
+
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-50 text-[#18a99f]">
+              <Bell size={32} />
+            </div>
+
+            <p className="mb-2 text-xs font-bold uppercase tracking-[0.18em] text-[#18a99f]">Stay Connected</p>
+            <h2 className="text-2xl font-extrabold leading-tight text-gray-900">Never Miss Important Updates!</h2>
+            <p className="mt-3 text-sm leading-6 text-gray-600">
+              Enable notifications to get the latest PharmaVerse notices, important announcements and study updates.
+            </p>
+
+            {pushError && (
+              <p className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-left text-xs text-red-700">{pushError}</p>
+            )}
+
+            <button
+              type="button"
+              onClick={togglePushNotifications}
+              disabled={pushLoading}
+              className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[#18b7ad] px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-teal-100 transition hover:bg-[#109b93] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Bell size={18} />
+              {pushLoading ? "Enabling..." : "Enable Notifications"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const userId = user?._id || user?.id || "account";
+                localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
+                setShowPushWelcome(false);
+                setPushError("");
+              }}
+              className="mt-3 w-full rounded-xl px-5 py-3 text-sm font-semibold text-gray-500 transition hover:bg-gray-50 hover:text-gray-800"
+            >
+              Maybe Later
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* AUTH MODAL */}
 
