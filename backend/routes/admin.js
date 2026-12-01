@@ -16,6 +16,8 @@ const Notice = require("../models/Notice");
 const Payment = require("../models/Payment");
 const CoursePrice = require("../models/CoursePrice");
 const InterviewMaterial = require("../models/InterviewMaterial");
+const PushSubscription = require("../models/PushSubscription");
+const webpush = require("web-push");
 
 // Keep uploader metadata available even when older InterviewMaterial schemas
 // do not yet define these optional fields.
@@ -55,6 +57,115 @@ const normalizeNoticeTarget = (value) => {
   return ["all", "bpharm", "dpharm", "mpharm", "pharmd", "phd"].includes(target)
     ? target
     : null;
+};
+
+/* =========================================================
+   WEB PUSH - ADMIN NOTICE DELIVERY
+   Sends a browser push when an admin publishes a notice.
+   User targeting uses User.enrolledCourses.
+========================================================= */
+const PUSH_CONFIGURED = Boolean(
+  process.env.VAPID_PUBLIC_KEY &&
+  process.env.VAPID_PRIVATE_KEY &&
+  process.env.VAPID_SUBJECT
+);
+
+if (PUSH_CONFIGURED) {
+  try {
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT,
+      process.env.VAPID_PUBLIC_KEY,
+      process.env.VAPID_PRIVATE_KEY
+    );
+    console.log("✅ Admin notice Web Push configured");
+  } catch (error) {
+    console.error("❌ Admin notice Web Push configuration error:", error.message);
+  }
+} else {
+  console.warn("⚠️ Admin notice Web Push is not configured; notices will still be saved.");
+}
+
+const normalizePushCourse = (value) => {
+  const normalized = String(value || "").toLowerCase().replace(/[^a-z]/g, "");
+  if (["pharmd", "pharmad", "pharmadoctor"].includes(normalized)) return "pharmd";
+  return normalized;
+};
+
+const sendNoticePushNotifications = async (notice) => {
+  if (!PUSH_CONFIGURED || !notice || notice.isActive === false) return;
+
+  const now = new Date();
+  if (notice.startDate && new Date(notice.startDate) > now) return;
+  if (notice.endDate && new Date(notice.endDate) < now) return;
+
+  try {
+    const subscriptions = await PushSubscription.find()
+      .populate("user", "enrolledCourses isActive")
+      .lean();
+
+    const target = normalizePushCourse(notice.target || "all");
+    const eligible = subscriptions.filter((subscription) => {
+      const user = subscription.user;
+      if (!user || user.isActive === false) return false;
+      if (target === "all") return true;
+
+      const enrolledCourses = Array.isArray(user.enrolledCourses)
+        ? user.enrolledCourses
+        : [];
+      return enrolledCourses.some((course) => normalizePushCourse(course) === target);
+    });
+
+    if (!eligible.length) {
+      console.log(`ℹ️ No subscribed devices matched notice target: ${target || "all"}`);
+      return;
+    }
+
+    const payload = JSON.stringify({
+      title: notice.title || "PharmaVerse Notice",
+      body: notice.description || "You have a new notice.",
+      noticeId: String(notice._id),
+      url: "/",
+      imageUrl: notice.imageUrl || "",
+      linkUrl: notice.linkUrl || "",
+      linkText: notice.linkText || "Open link"
+    });
+
+    const results = await Promise.allSettled(
+      eligible.map(async (subscription) => {
+        try {
+          await webpush.sendNotification(
+            {
+              endpoint: subscription.endpoint,
+              keys: subscription.keys
+            },
+            payload
+          );
+          return "sent";
+        } catch (error) {
+          if (error.statusCode === 404 || error.statusCode === 410) {
+            await PushSubscription.deleteOne({ _id: subscription._id });
+            return "expired";
+          }
+          throw error;
+        }
+      })
+    );
+
+    const sent = results.filter(
+      (result) => result.status === "fulfilled" && result.value === "sent"
+    ).length;
+    const expired = results.filter(
+      (result) => result.status === "fulfilled" && result.value === "expired"
+    ).length;
+    const failed = results.filter((result) => result.status === "rejected").length;
+
+    console.log(
+      `📲 Notice push result: ${sent} sent, ${expired} expired subscriptions removed, ${failed} failed`
+    );
+  } catch (error) {
+    // Push failure must never roll back a notice that was successfully saved.
+    console.error("❌ Notice push delivery error:", error);
+  }
 };
 
 const normalizeNoticeImage = (value) => {
@@ -4582,6 +4693,10 @@ router.post(
         target,
         createdBy: req.admin?.id || req.admin?._id || undefined
       });
+
+      // Push delivery is best-effort: the saved notice remains successful
+      // even if one or more browser push services are temporarily unavailable.
+      await sendNoticePushNotifications(notice);
 
       return res.status(201).json({
         success: true,

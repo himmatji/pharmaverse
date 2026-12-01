@@ -6,6 +6,34 @@ const path = require("path");
 const fs = require("fs");
 
 require("dotenv").config();
+  
+// ============================================
+// WEB PUSH NOTIFICATION CONFIGURATION
+// ============================================
+
+const webpush = require("web-push");
+
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY;
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY;
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT;
+
+if (
+  VAPID_PUBLIC_KEY &&
+  VAPID_PRIVATE_KEY &&
+  VAPID_SUBJECT
+) {
+  webpush.setVapidDetails(
+    VAPID_SUBJECT,
+    VAPID_PUBLIC_KEY,
+    VAPID_PRIVATE_KEY
+  );
+
+  console.log("✅ Web Push configured successfully");
+} else {
+  console.warn(
+    "⚠️ Web Push configuration missing. Check backend .env"
+  );
+}
 
 const authRoutes = require("./routes/auth");
 const adminRoutesModule = require("./routes/admin");

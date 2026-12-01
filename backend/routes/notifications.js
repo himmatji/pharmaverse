@@ -5,6 +5,8 @@ const jwt = require("jsonwebtoken");
 
 const Notice = require("../models/Notice");
 const User = require("../models/User");
+const PushSubscription = require("../models/PushSubscription");
+const webpush = require("web-push");
 
 const JWT_SECRET = process.env.JWT_SECRET || process.env.JWT_SECRET_KEY;
 
@@ -17,11 +19,27 @@ const NOTICE_TARGETS = new Set([
   "phd"
 ]);
 
+const PUSH_CONFIGURED = Boolean(
+  process.env.VAPID_PUBLIC_KEY &&
+  process.env.VAPID_PRIVATE_KEY &&
+  process.env.VAPID_SUBJECT
+);
+
+if (PUSH_CONFIGURED) {
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT,
+    process.env.VAPID_PUBLIC_KEY,
+    process.env.VAPID_PRIVATE_KEY
+  );
+} else {
+  console.warn(
+    "Web Push is not configured. Check VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT."
+  );
+}
+
 /*
  * Backward-compatible schema support:
  * Older Notice.js versions may not define imageUrl, linkUrl, linkText, or target.
- * Define missing paths here so this route can read them from MongoDB.
- * It is still recommended to keep these fields in models/Notice.js as well.
  */
 function ensureNoticeSchemaFields() {
   const schema = Notice && Notice.schema;
@@ -123,11 +141,7 @@ function userCanSeeTarget(notice, user) {
   const target = normalizeTarget(notice.target);
   if (target === "all") return true;
 
-  const userValues = normalizeUserCourseValues(user);
-
-  // If the user model does not contain a recognizable course/branch value,
-  // keep targeted notices hidden rather than showing them to the wrong users.
-  return userValues.includes(target);
+  return normalizeUserCourseValues(user).includes(target);
 }
 
 async function userAuth(req, res, next) {
@@ -160,8 +174,6 @@ async function userAuth(req, res, next) {
       });
     }
 
-    // Load the full user document so course/branch fields can be used for
-    // target-specific notices without assuming one exact User schema layout.
     const user = await User.findById(userId);
 
     if (!user) {
@@ -243,8 +255,112 @@ function formatNotice(notice, userId) {
   };
 }
 
+// GET /api/notifications/vapid-public-key
+router.get("/vapid-public-key", (req, res) => {
+  if (!PUSH_CONFIGURED) {
+    return res.status(503).json({
+      success: false,
+      message: "Push notifications are not configured."
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    publicKey: process.env.VAPID_PUBLIC_KEY
+  });
+});
+
+// POST /api/notifications/subscribe
+router.post("/subscribe", userAuth, async (req, res) => {
+  try {
+    if (!PUSH_CONFIGURED) {
+      return res.status(503).json({
+        success: false,
+        message: "Push notifications are not configured."
+      });
+    }
+
+    const subscription = req.body;
+
+    if (
+      !subscription ||
+      typeof subscription.endpoint !== "string" ||
+      !subscription.endpoint.startsWith("https://") ||
+      !subscription.keys ||
+      typeof subscription.keys.p256dh !== "string" ||
+      typeof subscription.keys.auth !== "string"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid push subscription."
+      });
+    }
+
+    await PushSubscription.findOneAndUpdate(
+      { endpoint: subscription.endpoint },
+      {
+        $set: {
+          user: req.user._id,
+          endpoint: subscription.endpoint,
+          keys: {
+            p256dh: subscription.keys.p256dh,
+            auth: subscription.keys.auth
+          },
+          userAgent: req.headers["user-agent"] || ""
+        }
+      },
+      {
+        upsert: true,
+        new: true,
+        runValidators: true,
+        setDefaultsOnInsert: true
+      }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Device subscribed successfully."
+    });
+  } catch (error) {
+    console.error("Push subscription error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Could not save device subscription."
+    });
+  }
+});
+
+// POST /api/notifications/unsubscribe
+router.post("/unsubscribe", userAuth, async (req, res) => {
+  try {
+    const endpoint = req.body && req.body.endpoint;
+
+    if (typeof endpoint !== "string" || !endpoint.startsWith("https://")) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid subscription endpoint is required."
+      });
+    }
+
+    await PushSubscription.deleteOne({
+      endpoint,
+      user: req.user._id
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Device unsubscribed successfully."
+    });
+  } catch (error) {
+    console.error("Push unsubscribe error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Could not unsubscribe device."
+    });
+  }
+});
+
 // GET /api/notifications
-// Returns active notices, including optional image/link fields and unread count.
 router.get("/", userAuth, async (req, res) => {
   try {
     const userId = req.user._id;

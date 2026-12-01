@@ -62,6 +62,9 @@ const Navbar = () => {
   const [selectedNotification, setSelectedNotification] = useState(null);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState("");
+  const [pushLoading, setPushLoading] = useState(false);
+  const [pushStatus, setPushStatus] = useState("");
+  const [pushError, setPushError] = useState("");
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -227,6 +230,94 @@ const Navbar = () => {
       window.removeEventListener("storage", handleNotificationUpdate);
     };
   }, [isLoggedIn, showNotifications, selectedNotification]);
+
+  const urlBase64ToUint8Array = (base64String) => {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const rawData = window.atob(base64);
+    return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
+  };
+
+  const enablePushNotifications = async () => {
+    const token =
+      localStorage.getItem("token") ||
+      localStorage.getItem("userToken");
+
+    if (!token) {
+      setPushError("Push notifications enable karne ke liye pehle login karein.");
+      return;
+    }
+
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      setPushError("Is browser mein web push notifications supported nahi hain.");
+      return;
+    }
+
+    if (!("Notification" in window)) {
+      setPushError("Is browser mein notification permission available nahi hai.");
+      return;
+    }
+
+    setPushLoading(true);
+    setPushError("");
+    setPushStatus("");
+
+    try {
+      if (window.location.protocol !== "https:" && window.location.hostname !== "localhost") {
+        throw new Error("Push notifications ke liye HTTPS connection zaroori hai.");
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        throw new Error(
+          permission === "denied"
+            ? "Browser settings mein PharmaVerse notifications allow karein."
+            : "Notification permission allow nahi hui."
+        );
+      }
+
+      const registration = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+
+      const keyResponse = await axios.get(
+        `${NOTIFICATIONS_API_URL}/vapid-public-key`,
+        { timeout: 15000 }
+      );
+      const publicKey = keyResponse?.data?.publicKey || keyResponse?.data?.key;
+
+      if (!publicKey) {
+        throw new Error("Server se VAPID public key nahi mili.");
+      }
+
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
+
+      await axios.post(
+        `${NOTIFICATIONS_API_URL}/subscribe`,
+        subscription.toJSON(),
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          timeout: 15000,
+        }
+      );
+
+      setPushStatus("Notifications enabled on this device.");
+    } catch (error) {
+      console.error("Enable push notifications error:", error);
+      setPushError(
+        error.response?.data?.message ||
+        error.message ||
+        "Push notifications enable nahi ho paayi."
+      );
+    } finally {
+      setPushLoading(false);
+    }
+  };
 
   /* =========================================================
      NOTIFICATIONS PANEL
@@ -3123,6 +3214,18 @@ const Navbar = () => {
                 <p className="mt-1 text-xs text-gray-600 sm:text-sm">{notificationCount} unread notification{notificationCount === 1 ? "" : "s"}</p>
               </div>
               <button onClick={closeNotifications} className="rounded-full p-2 text-gray-600 transition hover:bg-white hover:text-gray-900" aria-label="Close"><X size={20} /></button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-3 sm:px-6">
+              <button
+                type="button"
+                onClick={enablePushNotifications}
+                disabled={pushLoading}
+                className="rounded-lg bg-[#18c1b7] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0fa39a] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {pushLoading ? "Enabling..." : "Enable Mobile Notifications"}
+              </button>
+              {pushStatus && <span className="text-xs font-medium text-green-700">{pushStatus}</span>}
+              {pushError && <span className="w-full text-xs text-red-600">{pushError}</span>}
             </div>
             {selectedNotification ? (
               <div className="overflow-y-auto p-4 sm:p-6">
