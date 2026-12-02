@@ -102,6 +102,7 @@ const Navbar = () => {
   const searchRef = useRef(null);
   const autoPopupTimerRef = useRef(null);
   const autoPopupShownIdsRef = useRef(new Set());
+  const hasLoadedOnceRef = useRef(false);
 
   /* =========================================================
      AUTH
@@ -178,24 +179,28 @@ const Navbar = () => {
 
         setNotificationCount(Math.max(0, count));
 
-        // Automatically open the newest unread notice when the student is
-        // logged in and is not already viewing the notifications panel.
-        if (!showNotifications && !selectedNotification) {
+        // Auto popup only for genuinely NEW notices arriving after the first
+        // load, and only when the notifications panel is not already open.
+        // It never marks the notice as read here — the red badge must remain
+        // until the student opens it from the bell panel.
+        if (
+          hasLoadedOnceRef.current &&
+          !showNotifications &&
+          !selectedNotification
+        ) {
           const nextNotice = unreadItems.find((notice) => {
             const noticeId = String(notice._id || notice.id || "");
             return noticeId && !autoPopupShownIdsRef.current.has(noticeId);
           });
 
           if (nextNotice) {
-            // Show only the newest notice from the current unread backlog.
-            // Older unread notices remain available from the bell; genuinely
-            // new notices arriving later can still trigger their own popup.
+            // Remember every current unread notice so the same backlog does
+            // not repeatedly trigger the popup on every poll.
             unreadItems.forEach((notice) => {
               const id = String(notice._id || notice.id || "");
               if (id) autoPopupShownIdsRef.current.add(id);
             });
 
-            const noticeId = String(nextNotice._id || nextNotice.id);
             setSelectedNotification(nextNotice);
             setShowNotifications(true);
 
@@ -203,31 +208,19 @@ const Navbar = () => {
               window.clearTimeout(autoPopupTimerRef.current);
             }
 
-            // Keep the notice visible for 10 seconds; the student can
-            // still close it manually at any time.
+            // Keep the notice visible for 10 seconds. Closing it (manually or
+            // by timeout) does NOT mark it as read and does NOT reduce the
+            // unread badge; only opening it from the bell panel does that.
             autoPopupTimerRef.current = window.setTimeout(() => {
               setShowNotifications(false);
               setSelectedNotification(null);
               autoPopupTimerRef.current = null;
+              window.dispatchEvent(new Event("notificationsUpdated"));
             }, 10000);
-
-            // Mark it as read just like opening it from the bell panel.
-            try {
-              await axios.post(
-                `${NOTIFICATIONS_API_URL}/${noticeId}/read`,
-                {},
-                { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 }
-              );
-
-              if (isMounted) {
-                setNotificationCount((previous) => Math.max(0, previous - 1));
-                window.dispatchEvent(new Event("notificationsUpdated"));
-              }
-            } catch (markReadError) {
-              console.error("Auto mark notification read failed:", markReadError);
-            }
           }
         }
+
+        hasLoadedOnceRef.current = true;
       } catch (error) {
         if (error.response?.status === 401) {
           setNotificationCount(0);
