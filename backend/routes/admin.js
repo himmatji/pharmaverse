@@ -127,15 +127,30 @@ const sendNoticePushNotifications = async (notice) => {
       return;
     }
 
+    // Keep the message and image in the exact fields understood by
+    // Android Chrome's Service Worker notification options.
+    const noticeTitle = String(notice.title || "PharmaVerse Notice").trim();
+    const noticeMessage = String(
+      notice.description || notice.message || ""
+    ).trim();
+    const noticeImage = String(notice.imageUrl || notice.image || "").trim();
+    const noticeLink = String(notice.linkUrl || "").trim();
+
     const payload = JSON.stringify({
-      title: notice.title || "PharmaVerse Notice",
-      body: notice.description || "You have a new notice.",
+      title: noticeTitle,
+      // Text/mixed notices show the admin-entered description. Image-only
+      // notices get a clear fallback instead of the old generic message.
+      body: noticeMessage || (noticeImage
+        ? "A new image notice has been published."
+        : "A new notice has been published on PharmaVerse."),
       noticeId: String(notice._id),
-      // Open the admin-provided link when the user taps the push notification.
+      // Android Chrome reads "image"; imageUrl is kept for SW compatibility.
+      image: noticeImage || undefined,
+      imageUrl: noticeImage,
+      // Open the admin-provided link when the user taps the notification.
       // Fall back to the PharmaVerse home page when no link was added.
-      url: notice.linkUrl || "/",
-      imageUrl: notice.imageUrl || "",
-      linkUrl: notice.linkUrl || "",
+      url: noticeLink || "/",
+      linkUrl: noticeLink,
       linkText: notice.linkText || "Open link"
     });
 
