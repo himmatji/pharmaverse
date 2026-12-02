@@ -101,8 +101,10 @@ const Navbar = () => {
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const searchRef = useRef(null);
   const autoPopupTimerRef = useRef(null);
-  const autoPopupShownIdsRef = useRef(new Set());
   const hasLoadedOnceRef = useRef(false);
+  // Tracks every notice ID that has already triggered the auto popup this session.
+  // Ensures each notice shows the popup exactly once — never every 10 seconds.
+  const popupShownThisSessionRef = useRef(new Set());
 
   /* =========================================================
      AUTH
@@ -135,7 +137,7 @@ const Navbar = () => {
   }, []);
 
   /* =========================================================
-     NOTIFICATION UNREAD COUNT + AUTOMATIC NOTICE POPUP
+     NOTIFICATION UNREAD COUNT + ONE-TIME AUTO POPUP
   ========================================================= */
 
   useEffect(() => {
@@ -179,10 +181,10 @@ const Navbar = () => {
 
         setNotificationCount(Math.max(0, count));
 
-        // Auto popup only for genuinely NEW notices arriving after the first
-        // load, and only when the notifications panel is not already open.
-        // It never marks the notice as read here — the red badge must remain
-        // until the student opens it from the bell panel.
+        // Auto popup only for notices that arrived AFTER the first load.
+        // Each notice shows the popup exactly once per session.
+        // This NEVER marks the notice read and NEVER reduces the red badge —
+        // the badge must stay until the student opens it from the bell panel.
         if (
           hasLoadedOnceRef.current &&
           !showNotifications &&
@@ -190,16 +192,14 @@ const Navbar = () => {
         ) {
           const nextNotice = unreadItems.find((notice) => {
             const noticeId = String(notice._id || notice.id || "");
-            return noticeId && !autoPopupShownIdsRef.current.has(noticeId);
+            return noticeId && !popupShownThisSessionRef.current.has(noticeId);
           });
 
           if (nextNotice) {
-            // Remember every current unread notice so the same backlog does
-            // not repeatedly trigger the popup on every poll.
-            unreadItems.forEach((notice) => {
-              const id = String(notice._id || notice.id || "");
-              if (id) autoPopupShownIdsRef.current.add(id);
-            });
+            const noticeId = String(nextNotice._id || nextNotice.id);
+
+            // Mark BEFORE opening so the next 10s poll can never re-trigger it.
+            popupShownThisSessionRef.current.add(noticeId);
 
             setSelectedNotification(nextNotice);
             setShowNotifications(true);
@@ -208,14 +208,11 @@ const Navbar = () => {
               window.clearTimeout(autoPopupTimerRef.current);
             }
 
-            // Keep the notice visible for 10 seconds. Closing it (manually or
-            // by timeout) does NOT mark it as read and does NOT reduce the
-            // unread badge; only opening it from the bell panel does that.
             autoPopupTimerRef.current = window.setTimeout(() => {
               setShowNotifications(false);
               setSelectedNotification(null);
               autoPopupTimerRef.current = null;
-              window.dispatchEvent(new Event("notificationsUpdated"));
+              // Badge stays — do NOT touch notificationCount or call /read here.
             }, 10000);
           }
         }
@@ -241,7 +238,10 @@ const Navbar = () => {
       window.removeEventListener("notificationsUpdated", handleNotificationUpdate);
       window.removeEventListener("storage", handleNotificationUpdate);
     };
-  }, [isLoggedIn, user, showNotifications, selectedNotification]);
+    // NOTE: showNotifications / selectedNotification intentionally removed from
+    // deps. Including them caused the effect to re-run on every popup open/close
+    // and re-triggered the popup every 10 seconds.
+  }, [isLoggedIn, user]);
 
   // Save the prompt state on the server so old users never see it again
   // just because they log in from a new browser or device.
@@ -3417,7 +3417,7 @@ const Navbar = () => {
 
       {/* AUTH MODAL */}
 
-      {/* NOTIFICATIONS MODAL: implemented in this navbar file; no separate page needed */}
+      {/* NOTIFICATIONS MODAL */}
       {showNotifications && (
         <div className="fixed inset-0 z-[180] flex items-center justify-center p-3 sm:p-5" role="dialog" aria-modal="true" aria-label="Student notifications">
           <button className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-default" aria-label="Close notifications" onClick={closeNotifications} />
