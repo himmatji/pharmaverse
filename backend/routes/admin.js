@@ -131,7 +131,9 @@ const sendNoticePushNotifications = async (notice) => {
       title: notice.title || "PharmaVerse Notice",
       body: notice.description || "You have a new notice.",
       noticeId: String(notice._id),
-      url: "/",
+      // Open the admin-provided link when the user taps the push notification.
+      // Fall back to the PharmaVerse home page when no link was added.
+      url: notice.linkUrl || "/",
       imageUrl: notice.imageUrl || "",
       linkUrl: notice.linkUrl || "",
       linkText: notice.linkText || "Open link"

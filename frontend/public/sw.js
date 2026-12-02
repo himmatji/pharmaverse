@@ -7,17 +7,29 @@ self.addEventListener("push", (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch (_error) {
-    payload = { body: event.data ? event.data.text() : "" };
+    payload = {
+      body: event.data ? event.data.text() : "",
+    };
   }
 
   const title = payload.title || "PharmaVerse";
 
   const options = {
-    body: payload.body || "You have a new notice.",
+    body:
+      payload.body ||
+      payload.description ||
+      "You have a new notice.",
 
-    // PharmaVerse custom favicon
-    icon: "/favicon.png",
-    badge: "/favicon.png",
+    // PharmaVerse app icon
+    icon: payload.icon || "/favicon.png",
+    badge: payload.badge || "/favicon.png",
+
+    // Notice image: Android/Desktop supported browsers
+    ...(payload.imageUrl || payload.image
+      ? {
+          image: payload.imageUrl || payload.image,
+        }
+      : {}),
 
     tag: payload.noticeId
       ? `pharmaverse-notice-${payload.noticeId}`
@@ -25,9 +37,12 @@ self.addEventListener("push", (event) => {
 
     renotify: true,
 
+    requireInteraction: false,
+
     data: {
-      url: payload.url || "/",
+      url: payload.url || payload.linkUrl || "/",
       noticeId: payload.noticeId || null,
+      imageUrl: payload.imageUrl || payload.image || "",
     },
   };
 
@@ -39,23 +54,36 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
-  const targetUrl = new URL(
-    event.notification.data?.url || "/",
-    self.location.origin
-  ).href;
+  const rawUrl =
+    event.notification.data?.url || "/";
+
+  let targetUrl;
+
+  try {
+    const parsedUrl = new URL(rawUrl, self.location.origin);
+
+    // Only open safe HTTP/HTTPS URLs
+    if (!["http:", "https:"].includes(parsedUrl.protocol)) {
+      targetUrl = self.location.origin + "/";
+    } else {
+      targetUrl = parsedUrl.href;
+    }
+  } catch (_error) {
+    targetUrl = self.location.origin + "/";
+  }
 
   event.waitUntil(
     clients.matchAll({
       type: "window",
       includeUncontrolled: true,
-    }).then((windowClients) => {
+    }).then(async (windowClients) => {
       for (const client of windowClients) {
         if (
           client.url.startsWith(self.location.origin) &&
           "focus" in client
         ) {
           if ("navigate" in client) {
-            client.navigate(targetUrl);
+            await client.navigate(targetUrl);
           }
 
           return client.focus();
