@@ -250,24 +250,44 @@ const Navbar = () => {
     };
   }, [isLoggedIn, user, showNotifications, selectedNotification]);
 
-  // Show the one-time welcome prompt after login.
-  // Do not block the popup just because push APIs/service worker are not ready yet.
+  // Save the prompt state on the server so old users never see it again
+  // just because they log in from a new browser or device.
+  const markPushWelcomeSeen = async () => {
+    const token = localStorage.getItem("token") || localStorage.getItem("userToken");
+    if (!token || !user?.pushWelcomePromptPending) return false;
+
+    try {
+      await axios.post(
+        `${API_URL}/push-welcome-seen`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 }
+      );
+
+      setUser((previous) => {
+        if (!previous) return previous;
+        const updatedUser = { ...previous, pushWelcomePromptPending: false };
+        localStorage.setItem("user", JSON.stringify(updatedUser));
+        return updatedUser;
+      });
+      return true;
+    } catch (error) {
+      console.error("Could not save push welcome prompt status:", error);
+      return false;
+    }
+  };
+
+  // Only accounts explicitly marked by the backend at signup can see this prompt.
+  // Existing accounts default to false in the database, across every device.
   useEffect(() => {
     let cancelled = false;
     let timer;
 
     const checkFirstTimePrompt = async () => {
-      if (!isLoggedIn || !user) {
+      if (!isLoggedIn || !user || user.pushWelcomePromptPending !== true) {
         setShowPushWelcome(false);
         return;
       }
 
-      const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
-      const seenKey = `pharmaverse_push_prompt_seen_${userId}`;
-
-      if (localStorage.getItem(seenKey) === "1") return;
-
-      // If this browser already has an active subscription, mark the prompt as handled.
       try {
         if (
           "serviceWorker" in navigator &&
@@ -277,19 +297,16 @@ const Navbar = () => {
           const registration =
             (await navigator.serviceWorker.getRegistration("/")) ||
             (await navigator.serviceWorker.getRegistration());
-
           const subscription = await registration?.pushManager?.getSubscription();
 
           if (cancelled) return;
-
           if (subscription && Notification.permission === "granted") {
             setPushEnabled(true);
-            localStorage.setItem(seenKey, "1");
+            await markPushWelcomeSeen();
             return;
           }
         }
       } catch (error) {
-        // A failed subscription check must not prevent the welcome popup.
         console.warn("Could not check existing push subscription:", error);
       }
 
@@ -299,19 +316,17 @@ const Navbar = () => {
     };
 
     checkFirstTimePrompt();
-
     return () => {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
   }, [isLoggedIn, user]);
 
-  // Close the welcome prompt after notifications have been enabled successfully.
+  // Close the signup welcome prompt once push has been enabled.
   useEffect(() => {
-    if (!pushEnabled || !user) return;
-    const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
-    localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
+    if (!pushEnabled || user?.pushWelcomePromptPending !== true) return;
     setShowPushWelcome(false);
+    markPushWelcomeSeen();
   }, [pushEnabled, user]);
 
   // Keep the toggle in sync with this browser/device subscription.
@@ -459,12 +474,7 @@ const Navbar = () => {
 
       setPushEnabled(true);
       setShowPushWelcome(false);
-      const currentUserId =
-        user?._id || user?.id || user?.email || user?.mobile || "account";
-      localStorage.setItem(
-        `pharmaverse_push_prompt_seen_${currentUserId}`,
-        "1"
-      );
+      await markPushWelcomeSeen();
       setPushStatus("Notifications enabled on this device.");
     } catch (error) {
       console.error("Enable push notifications error:", error);
@@ -3364,9 +3374,8 @@ const Navbar = () => {
             <button
               type="button"
               onClick={() => {
-                const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
-                localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
                 setShowPushWelcome(false);
+                markPushWelcomeSeen();
               }}
               className="absolute right-4 top-4 rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
               aria-label="Close"
@@ -3401,10 +3410,9 @@ const Navbar = () => {
             <button
               type="button"
               onClick={() => {
-                const userId = user?._id || user?.id || user?.email || user?.mobile || "account";
-                localStorage.setItem(`pharmaverse_push_prompt_seen_${userId}`, "1");
                 setShowPushWelcome(false);
                 setPushError("");
+                markPushWelcomeSeen();
               }}
               className="mt-3 w-full rounded-xl px-5 py-3 text-sm font-semibold text-gray-500 transition hover:bg-gray-50 hover:text-gray-800"
             >

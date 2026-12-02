@@ -90,7 +90,8 @@ router.post('/signup', async (req, res) => {
       isPremium: false,
       enrolledCourses: [],
       purchasedItems: [],
-      downloadHistory: []
+      downloadHistory: [],
+      pushWelcomePromptPending: true
     });
 
     await user.save();
@@ -120,6 +121,7 @@ router.post('/signup', async (req, res) => {
         enrolledCourses: user.enrolledCourses || [],
         purchasedItems: user.purchasedItems || [],
         downloadHistory: user.downloadHistory || [],
+        pushWelcomePromptPending: user.pushWelcomePromptPending === true,
         createdAt: user.createdAt,
         lastLogin: user.lastLogin
       }
@@ -202,6 +204,7 @@ router.post('/signin', async (req, res) => {
         enrolledCourses: user.enrolledCourses || [],
         purchasedItems: user.purchasedItems || [],
         downloadHistory: user.downloadHistory || [],
+        pushWelcomePromptPending: user.pushWelcomePromptPending === true,
         createdAt: user.createdAt,
         lastLogin: user.lastLogin
       }
@@ -475,6 +478,45 @@ router.post('/reset-password', async (req, res) => {
 });
 
 // =========================================================
+// MARK ONE-TIME PUSH WELCOME POPUP AS SEEN
+// POST /push-welcome-seen
+// =========================================================
+router.post('/push-welcome-seen', authMiddleware, async (req, res) => {
+  try {
+    if (req.user.type !== 'user') {
+      return res.status(403).json({
+        success: false,
+        message: 'Only users can update this setting'
+      });
+    }
+
+    const user = await User.findById(req.user.id);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+
+    user.pushWelcomePromptPending = false;
+    await user.save();
+
+    return res.json({
+      success: true,
+      message: 'Push welcome popup status updated',
+      pushWelcomePromptPending: false
+    });
+  } catch (error) {
+    console.error('Push welcome popup update error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Server Error'
+    });
+  }
+});
+
+// =========================================================
 // USER PROFILE - FIXED with isPremium
 // =========================================================
 router.get('/profile', authMiddleware, async (req, res) => {
@@ -501,6 +543,7 @@ router.get('/profile', authMiddleware, async (req, res) => {
           enrolledCourses: user.enrolledCourses || [],
           purchasedItems: user.purchasedItems || [],
           downloadHistory: user.downloadHistory || [],
+          pushWelcomePromptPending: user.pushWelcomePromptPending === true,
           createdAt: user.createdAt,
           lastLogin: user.lastLogin
         }
@@ -607,7 +650,8 @@ router.put('/update-profile', authMiddleware, async (req, res) => {
           isPremium: user.isPremium || false,
           enrolledCourses: user.enrolledCourses || [],
           purchasedItems: user.purchasedItems || [],
-          downloadHistory: user.downloadHistory || []
+          downloadHistory: user.downloadHistory || [],
+          pushWelcomePromptPending: user.pushWelcomePromptPending === true
         }
       });
     }
@@ -804,7 +848,8 @@ router.get('/verify', authMiddleware, async (req, res) => {
           isPremium: user.isPremium || false,
           enrolledCourses: user.enrolledCourses || [],
           purchasedItems: user.purchasedItems || [],
-          downloadHistory: user.downloadHistory || []
+          downloadHistory: user.downloadHistory || [],
+          pushWelcomePromptPending: user.pushWelcomePromptPending === true
         }
       });
     }
@@ -1142,6 +1187,7 @@ router.get('/test', (req, res) => {
       'POST /forgot-password',
       'POST /verify-reset-otp',
       'POST /reset-password',
+      'POST /push-welcome-seen',
       'GET /profile',
       'PUT /update-profile',
       'PUT /change-password',

@@ -23,7 +23,6 @@ const purchasedItemSchema = new mongoose.Schema({
     ]
   },
 
-  // Supports ObjectId and String identifiers used by existing products.
   productId: {
     type: mongoose.Schema.Types.Mixed
   },
@@ -38,7 +37,6 @@ const purchasedItemSchema = new mongoose.Schema({
     min: 0
   },
 
-  // Optional metadata for precise course/category/semester/year access.
   course: {
     type: String,
     enum: ['B.Pharm', 'D.Pharm', 'M.Pharm', 'PharmaD', 'Pharm.D', 'PhD']
@@ -71,13 +69,11 @@ const purchasedItemSchema = new mongoose.Schema({
     trim: true
   },
 
-  // Backend-generated stable key.
   contentKey: {
     type: String,
     trim: true
   },
 
-  // Course-content access expiry.
   expiresAt: {
     type: Date,
     default: undefined
@@ -101,13 +97,6 @@ const purchasedItemSchema = new mongoose.Schema({
 }, { _id: true });
 
 
-/*
- * DOWNLOAD HISTORY
- * purchaseId links a download to its exact purchase.
- * contentKey identifies the exact course content scope.
- * Both fields are optional for backward compatibility.
- */
-
 const downloadHistorySchema = new mongoose.Schema({
 
   productType: {
@@ -123,7 +112,6 @@ const downloadHistorySchema = new mongoose.Schema({
     ]
   },
 
-  // Supports ObjectId and String identifiers.
   productId: {
     type: mongoose.Schema.Types.Mixed
   },
@@ -132,13 +120,11 @@ const downloadHistorySchema = new mongoose.Schema({
     type: String
   },
 
-  // Exact purchase linked to this download.
   purchaseId: {
     type: mongoose.Schema.Types.ObjectId,
     default: null
   },
 
-  // Exact course content scope.
   contentKey: {
     type: String,
     default: ''
@@ -176,7 +162,6 @@ const userSchema = new mongoose.Schema({
     trim: true
   },
 
-
   // PASSWORD
   password: {
     type: String,
@@ -184,13 +169,11 @@ const userSchema = new mongoose.Schema({
     minlength: 8
   },
 
-
   // PROFILE
   profilePicture: {
     type: String,
     default: ''
   },
-
 
   // ENROLLED COURSES
   enrolledCourses: [{
@@ -198,13 +181,11 @@ const userSchema = new mongoose.Schema({
     enum: ['B.Pharm', 'D.Pharm', 'M.Pharm', 'PharmaD', 'Pharm.D', 'PhD']
   }],
 
-
   // LEGACY GLOBAL PREMIUM FLAG
   isPremium: {
     type: Boolean,
     default: false
   },
-
 
   // PURCHASED ITEMS
   purchasedItems: {
@@ -212,13 +193,11 @@ const userSchema = new mongoose.Schema({
     default: []
   },
 
-
   // DOWNLOAD HISTORY
   downloadHistory: {
     type: [downloadHistorySchema],
     default: []
   },
-
 
   // LOGIN AND SESSION MANAGEMENT
   lastLogin: {
@@ -241,6 +220,13 @@ const userSchema = new mongoose.Schema({
     default: Date.now
   },
 
+  // PUSH NOTIFICATION WELCOME POPUP
+  // Existing users: false
+  // New signup users: explicitly set true in auth.js
+  pushWelcomePromptPending: {
+    type: Boolean,
+    default: false
+  },
 
   // PASSWORD RESET OTP
   passwordResetOtpHash: {
@@ -266,7 +252,6 @@ const userSchema = new mongoose.Schema({
     default: undefined,
     select: false
   },
-
 
   // TEMPORARY PASSWORD RESET TOKEN
   passwordResetTokenHash: {
