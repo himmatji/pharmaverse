@@ -6,12 +6,11 @@ const mongoose = require("mongoose");
  * Supports:
  * 1. Legacy course-wide prices through `prices` (kept for compatibility).
  * 2. Exact content pricing through `contentPrices`.
- * 3. Separate complete Interview Material pricing.
+ * 3. Exact course/category/semester/year/language/specialization durations
+ *    through `contentDurations`.
+ * 4. Separate one-time pricing for complete Interview Material access.
  *
- * Course content is identified by:
- * course + category + semester + year + language + specialization + contentKey
- *
- * `contentKey` must be generated consistently by the backend/admin API.
+ * Existing pricing fields and behavior are preserved.
  */
 
 const PriceSchema = new mongoose.Schema(
@@ -110,6 +109,79 @@ const ContentPriceSchema = new mongoose.Schema(
       type: String,
       trim: true,
       required: true,
+    },
+
+    updatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
+  },
+  { _id: true }
+);
+
+// Duration is stored independently from content pricing.
+// Empty strings represent dimensions that do not apply to a course/category.
+const ContentDurationSchema = new mongoose.Schema(
+  {
+    course: {
+      type: String,
+      required: true,
+      enum: ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PharmaD", "PhD"],
+      trim: true,
+    },
+
+    category: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    semester: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    year: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    language: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    specialization: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    durationValue: {
+      type: Number,
+      required: true,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: "Duration must be a positive whole number",
+      },
+    },
+
+    durationUnit: {
+      type: String,
+      required: true,
+      enum: ["days", "months", "years"],
+      lowercase: true,
+      trim: true,
     },
 
     updatedAt: {
@@ -227,6 +299,12 @@ const CoursePriceSchema = new mongoose.Schema({
     default: [],
   },
 
+  // Admin-managed access expiry duration for each exact content identity.
+  contentDurations: {
+    type: [ContentDurationSchema],
+    default: [],
+  },
+
   // Separate one-time pricing for complete Interview Material access.
   interviewMaterial: {
     type: InterviewMaterialPriceSchema,
@@ -255,6 +333,16 @@ const CoursePriceSchema = new mongoose.Schema({
 // be cleaned by the admin API rather than causing index-build failures.
 CoursePriceSchema.index({ "contentPrices.contentKey": 1 });
 
+// Useful for exact duration identity lookups.
+CoursePriceSchema.index({
+  "contentDurations.course": 1,
+  "contentDurations.category": 1,
+  "contentDurations.semester": 1,
+  "contentDurations.year": 1,
+  "contentDurations.language": 1,
+  "contentDurations.specialization": 1,
+});
+
 CoursePriceSchema.pre("save", function () {
   this.updatedAt = new Date();
 
@@ -262,6 +350,16 @@ CoursePriceSchema.pre("save", function () {
     const now = new Date();
 
     this.contentPrices.forEach((entry) => {
+      if (entry.isModified && entry.isModified()) {
+        entry.updatedAt = now;
+      }
+    });
+  }
+
+  if (Array.isArray(this.contentDurations)) {
+    const now = new Date();
+
+    this.contentDurations.forEach((entry) => {
       if (entry.isModified && entry.isModified()) {
         entry.updatedAt = now;
       }
