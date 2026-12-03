@@ -166,20 +166,18 @@ const ContentDurationSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Minutes, hours and days may be fractional (e.g. 1.3 hours).
+    // Months and years should be whole numbers; admin route validates this.
     durationValue: {
       type: Number,
       required: true,
-      min: 1,
-      validate: {
-        validator: Number.isInteger,
-        message: "Duration must be a positive whole number",
-      },
+      min: 0.001,
     },
 
     durationUnit: {
       type: String,
       required: true,
-      enum: ["days", "months", "years"],
+      enum: ["minutes", "hours", "days", "months", "years"],
       lowercase: true,
       trim: true,
     },
