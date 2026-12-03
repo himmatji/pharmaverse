@@ -181,40 +181,67 @@ const Navbar = () => {
 
         setNotificationCount(Math.max(0, count));
 
-        // Auto popup only for notices that arrived AFTER the first load.
-        // Each notice shows the popup exactly once per session.
-        // This NEVER marks the notice read and NEVER reduces the red badge —
-        // the badge must stay until the student opens it from the bell panel.
+        // Show ONLY the newest unread notice in a popup.
+        // On login/first load, older unread notices are skipped for popups;
+        // they remain unread and continue contributing to the bell badge.
+        // If several new notices arrive between polls, collapse them into one
+        // popup for the newest notice and mark the whole batch as popup-seen.
+        const getNoticeTimestamp = (notice) => {
+          const dateValue =
+            notice?.createdAt ||
+            notice?.created_at ||
+            notice?.date ||
+            notice?.updatedAt ||
+            notice?.timestamp;
+
+          if (dateValue) {
+            const parsed = new Date(dateValue).getTime();
+            if (Number.isFinite(parsed)) return parsed;
+          }
+
+          // MongoDB ObjectId starts with a 4-byte creation timestamp.
+          const id = String(notice?._id || notice?.id || "");
+          if (/^[a-f0-9]{24}$/i.test(id)) {
+            return parseInt(id.slice(0, 8), 16) * 1000;
+          }
+
+          return 0;
+        };
+
+        const unseenUnreadItems = unreadItems.filter((notice) => {
+          const noticeId = String(notice._id || notice.id || "");
+          return noticeId && !popupShownThisSessionRef.current.has(noticeId);
+        });
+
         if (
-          hasLoadedOnceRef.current &&
+          unseenUnreadItems.length > 0 &&
           !showNotifications &&
           !selectedNotification
         ) {
-          const nextNotice = unreadItems.find((notice) => {
+          const newestNotice = [...unseenUnreadItems].sort(
+            (a, b) => getNoticeTimestamp(b) - getNoticeTimestamp(a)
+          )[0];
+
+          // Mark every notice in this batch as popup-seen, not read.
+          // This prevents old notices from appearing one after another.
+          unseenUnreadItems.forEach((notice) => {
             const noticeId = String(notice._id || notice.id || "");
-            return noticeId && !popupShownThisSessionRef.current.has(noticeId);
+            if (noticeId) popupShownThisSessionRef.current.add(noticeId);
           });
 
-          if (nextNotice) {
-            const noticeId = String(nextNotice._id || nextNotice.id);
+          setSelectedNotification(newestNotice);
+          setShowNotifications(true);
 
-            // Mark BEFORE opening so the next 10s poll can never re-trigger it.
-            popupShownThisSessionRef.current.add(noticeId);
-
-            setSelectedNotification(nextNotice);
-            setShowNotifications(true);
-
-            if (autoPopupTimerRef.current) {
-              window.clearTimeout(autoPopupTimerRef.current);
-            }
-
-            autoPopupTimerRef.current = window.setTimeout(() => {
-              setShowNotifications(false);
-              setSelectedNotification(null);
-              autoPopupTimerRef.current = null;
-              // Badge stays — do NOT touch notificationCount or call /read here.
-            }, 10000);
+          if (autoPopupTimerRef.current) {
+            window.clearTimeout(autoPopupTimerRef.current);
           }
+
+          autoPopupTimerRef.current = window.setTimeout(() => {
+            setShowNotifications(false);
+            setSelectedNotification(null);
+            autoPopupTimerRef.current = null;
+            // Badge stays — do NOT touch notificationCount or call /read here.
+          }, 10000);
         }
 
         hasLoadedOnceRef.current = true;
