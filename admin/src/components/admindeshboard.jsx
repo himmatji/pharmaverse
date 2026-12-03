@@ -1024,6 +1024,64 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   const [expandedPriceCategory, setExpandedPriceCategory] = useState("");
   const [selectedMPharmSpecialization, setSelectedMPharmSpecialization] = useState("Pharmaceutics");
 
+  // Separate access-duration configuration; existing pricing state and APIs remain untouched.
+  const [contentDurations, setContentDurations] = useState([]);
+  const [loadingDurations, setLoadingDurations] = useState(false);
+  const [savingDurations, setSavingDurations] = useState(false);
+  const [durationCourse, setDurationCourse] = useState("B.Pharm");
+  const [durationCategory, setDurationCategory] = useState("Notes");
+  const [durationSpecialization, setDurationSpecialization] = useState("Pharmaceutics");
+
+  const durationIdentityKey = (item) => [
+    item.course || "", item.category || "", item.semester || "", item.year || "",
+    String(item.language || "").toLowerCase(), item.specialization || ""
+  ].join("::");
+
+  const loadContentDurations = async () => {
+    setLoadingDurations(true);
+    try {
+      const headers = getAuthHeaders();
+      if (!headers) throw new Error("Admin session missing. Please login again.");
+      const response = await axios.get(`${API_URL}/course-durations`, headers);
+      setContentDurations(Array.isArray(response.data?.contentDurations) ? response.data.contentDurations : []);
+    } catch (err) {
+      alert("Duration settings load nahi hui: " + (err.response?.data?.message || err.message));
+    } finally {
+      setLoadingDurations(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "set-time-duration") loadContentDurations();
+  }, [activeTab]);
+
+  const updateContentDuration = (identity, field, value) => {
+    const key = durationIdentityKey(identity);
+    setContentDurations((current) => {
+      const index = current.findIndex((item) => durationIdentityKey(item) === key);
+      if (index >= 0) return current.map((item, i) => i === index ? { ...item, [field]: value } : item);
+      return [...current, { ...identity, durationValue: field === "durationValue" ? value : 1,
+        durationUnit: field === "durationUnit" ? value : "months" }];
+    });
+  };
+
+  const saveContentDurations = async () => {
+    const invalid = contentDurations.find((item) => !Number.isFinite(Number(item.durationValue)) || Number(item.durationValue) <= 0 || !["days", "months", "years"].includes(item.durationUnit));
+    if (invalid) { alert("Har duration positive honi chahiye aur unit days/months/years honi chahiye."); return; }
+    setSavingDurations(true);
+    try {
+      const headers = getAuthHeaders();
+      if (!headers) throw new Error("Admin session missing. Please login again.");
+      await axios.put(`${API_URL}/course-durations`, {
+        contentDurations: contentDurations.map((item) => ({ ...item, durationValue: Number(item.durationValue) }))
+      }, headers);
+      alert("Access durations successfully save ho gayi!");
+      await loadContentDurations();
+    } catch (err) {
+      alert("Duration save nahi hui: " + (err.response?.data?.message || err.message));
+    } finally { setSavingDurations(false); }
+  };
+
   const findPricingRule = (identity) => contentPrices.findIndex((item) =>
     item.course === identity.course &&
     item.category === identity.category &&
@@ -2641,6 +2699,46 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
             activeTab === "managePrice" ||
             activeTab === "manage-prices";
 
+          if (activeTab === "set-time-duration") {
+            const config = COURSE_CONFIG[durationCourse];
+            const categories = ["Notes", "Exam Crash Course", "PYQs"];
+            const options = config.options;
+            const languages = durationCourse === "D.Pharm" ? [
+              { value: "hindi", label: "Hindi" }, { value: "english", label: "English" }
+            ] : [{ value: "", label: "" }];
+            const specializations = durationCourse === "M.Pharm" ? MPHARM_BRANCHES : [{ value: "", label: "" }];
+            const rows = [];
+            categories.filter((category) => category === durationCategory).forEach((category) => {
+              options.forEach((option) => languages.forEach((language) => specializations
+                .filter((specialization) => durationCourse !== "M.Pharm" || specialization.value === durationSpecialization)
+                .forEach((specialization) => {
+                  const identity = { course: durationCourse, category,
+                    semester: config.type === "semester" ? String(option.value) : "",
+                    year: config.type === "year" ? String(option.value) : "",
+                    language: language.value, specialization: specialization.value };
+                  const saved = contentDurations.find((item) => durationIdentityKey(item) === durationIdentityKey(identity));
+                  rows.push({ identity, label: `${option.label}${language.label ? ` · ${language.label}` : ""}`,
+                    durationValue: saved?.durationValue ?? "", durationUnit: saved?.durationUnit || "months" });
+                })));
+            });
+            return <div className="max-w-6xl mx-auto animate-fadeIn">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-7">
+                <div><h2 className="text-2xl sm:text-3xl font-bold text-slate-800">Set Time Duration</h2>
+                  <p className="text-sm text-slate-500 mt-1">Payment ke exact time se access expiry calculate hogi. Existing purchases ki expiry change nahi hogi.</p></div>
+                <button type="button" onClick={saveContentDurations} disabled={savingDurations || loadingDurations} className="px-5 py-3 rounded-xl bg-sky-600 text-white font-bold hover:bg-sky-700 disabled:opacity-50">{savingDurations ? "Saving..." : "Save Durations"}</button>
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 mb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div><label className="block text-xs font-bold text-slate-600 mb-2">Course</label><select value={durationCourse} onChange={(e) => { setDurationCourse(e.target.value); setDurationSpecialization("Pharmaceutics"); }} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{Object.keys(COURSE_CONFIG).map((course) => <option key={course} value={course}>{course}</option>)}</select></div>
+                <div><label className="block text-xs font-bold text-slate-600 mb-2">Content Category</label><select value={durationCategory} onChange={(e) => setDurationCategory(e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{categories.map((category) => <option key={category}>{category}</option>)}</select></div>
+                {durationCourse === "M.Pharm" && <div><label className="block text-xs font-bold text-slate-600 mb-2">Specialization</label><select value={durationSpecialization} onChange={(e) => setDurationSpecialization(e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{MPHARM_BRANCHES.map((branch) => <option key={branch.value} value={branch.value}>{branch.label}</option>)}</select></div>}
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-slate-100"><h3 className="font-bold text-slate-800">{durationCourse} · {durationCategory}</h3><p className="text-xs text-slate-500 mt-1">Har semester/year ki duration alag set karein.</p></div>
+                {loadingDurations ? <div className="p-8 text-center text-slate-500">Loading duration settings...</div> : <div className="divide-y divide-slate-100">{rows.map((row) => <div key={durationIdentityKey(row.identity)} className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_150px_150px] gap-3 items-center"><div><div className="font-semibold text-sm text-slate-800">{row.label}</div><div className="text-xs text-slate-400">{row.identity.specialization || durationCourse}{row.identity.language ? ` · ${row.identity.language}` : ""}</div></div><input type="number" min="1" step="1" placeholder="Duration" value={row.durationValue} onChange={(e) => updateContentDuration(row.identity, "durationValue", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200"/><select value={row.durationUnit} onChange={(e) => updateContentDuration(row.identity, "durationUnit", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white"><option value="days">Days</option><option value="months">Months</option><option value="years">Years</option></select></div>)}</div>}
+              </div>
+              <p className="text-xs text-slate-500 mt-4">Note: Duration payment successful hone ke timestamp se start hogi. Example: 5 days = exactly 120 hours.</p>
+            </div>;
+          }
           if (isBranchTab()) return renderUploadTab();
           if (activeTab === "interview-material") return <InterviewMaterial />;
           if (activeTab === "doubts") return <AdminDoubts />;

@@ -4,6 +4,26 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const Payment = require('../models/Payment');
 const User = require('../models/User');
+const CoursePrice = require('../models/CoursePrice');
+
+// Keep duration settings readable even if this router is loaded before admin.js.
+if (!CoursePrice.schema.path('contentDurations')) {
+  CoursePrice.schema.add({ contentDurations: [{
+    course: { type: String, required: true }, category: { type: String, required: true },
+    semester: { type: String, default: '' }, year: { type: String, default: '' },
+    language: { type: String, default: '' }, specialization: { type: String, default: '' },
+    durationValue: { type: Number, required: true, min: 1 },
+    durationUnit: { type: String, enum: ['days', 'months', 'years'], required: true },
+    updatedAt: { type: Date, default: Date.now }, updatedBy: { type: require('mongoose').Schema.Types.ObjectId, ref: 'Admin', default: null }
+  }] });
+}
+// Add optional duration snapshot fields without disturbing older Payment records.
+if (!Payment.schema.path('accessDurationValue')) {
+  Payment.schema.add({
+    accessDurationValue: { type: Number, min: 1, default: null },
+    accessDurationUnit: { type: String, enum: ['days', 'months', 'years'], default: null }
+  });
+}
 
 const router = express.Router();
 
@@ -68,10 +88,41 @@ const normalizeUserLanguage = (value) => {
 
 const COURSE_ACCESS_MONTHS = 6;
 
+// Days are elapsed-hour durations (5 days = exactly 120 hours). Months/years
+// use calendar arithmetic with end-of-month clamping.
+const getConfiguredCourseAccessExpiry = (purchasedAt, durationValue, durationUnit) => {
+  const start = new Date(purchasedAt);
+  const value = Number(durationValue);
+  const unit = String(durationUnit || '').toLowerCase();
+  if (!Number.isFinite(start.getTime()) || !Number.isInteger(value) || value <= 0) {
+    throw new Error('Invalid course access duration snapshot');
+  }
+  if (unit === 'days') return new Date(start.getTime() + value * 24 * 60 * 60 * 1000);
+  if (unit !== 'months' && unit !== 'years') throw new Error('Invalid course access duration unit');
+  const monthsToAdd = unit === 'years' ? value * 12 : value;
+  const result = new Date(start);
+  const originalDay = result.getDate();
+  result.setDate(1);
+  result.setMonth(result.getMonth() + monthsToAdd);
+  const lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+  result.setDate(Math.min(originalDay, lastDay));
+  return result;
+};
+
 const getCourseAccessExpiry = (purchasedAt = new Date()) => {
   const expiry = new Date(purchasedAt);
   expiry.setMonth(expiry.getMonth() + COURSE_ACCESS_MONTHS);
   return expiry;
+};
+
+const getExpiryFromPaymentRecord = (paymentRecord, purchasedAt) => {
+  const durationValue = Number(paymentRecord?.get?.('accessDurationValue') ?? paymentRecord?.accessDurationValue);
+  const durationUnit = paymentRecord?.get?.('accessDurationUnit') ?? paymentRecord?.accessDurationUnit;
+  if (!Number.isFinite(durationValue) || durationValue <= 0 || !durationUnit) {
+    // Compatibility for already-created orders that predate duration snapshots.
+    return getCourseAccessExpiry(purchasedAt);
+  }
+  return getConfiguredCourseAccessExpiry(purchasedAt, durationValue, durationUnit);
 };
 
 const isPurchaseActive = (item, now = new Date()) => {
@@ -272,9 +323,9 @@ router.post('/create-order', authenticateToken, async (req, res) => {
     // The admin-managed CoursePrice.contentPrices entry is the price source.
     // Legacy product types retain the previous amount-based contract.
     let amount;
+    let accessDurationSnapshot = null;
 
     if (interviewMaterial) {
-      const CoursePrice = require('../models/CoursePrice');
       const pricingDoc = await CoursePrice.findOne({});
       const pricing = pricingDoc?.interviewMaterial;
 
@@ -294,7 +345,6 @@ router.post('/create-order', authenticateToken, async (req, res) => {
       }
       amount = finalPrice;
     } else if (courseContent) {
-      const CoursePrice = require('../models/CoursePrice');
       const pricingDoc = await CoursePrice.findOne({});
 
       const matchingPrice = pricingDoc?.contentPrices?.find((entry) => {
@@ -323,6 +373,27 @@ router.post('/create-order', authenticateToken, async (req, res) => {
           message: 'This content is free; no payment order is required'
         });
       }
+
+      const matchingDuration = pricingDoc?.contentDurations?.find((entry) =>
+        normalizeComparable(entry.course) === normalizeComparable(courseDetails.course) &&
+        normalizeComparable(entry.category) === normalizeComparable(courseDetails.category) &&
+        normalizeComparable(entry.semester) === normalizeComparable(courseDetails.semester) &&
+        normalizeComparable(entry.year) === normalizeComparable(courseDetails.year) &&
+        normalizeComparable(entry.language) === normalizeComparable(courseDetails.language) &&
+        normalizeComparable(entry.specialization) === normalizeComparable(courseDetails.specialization)
+      );
+      if (!matchingDuration || !Number.isInteger(Number(matchingDuration.durationValue)) ||
+          Number(matchingDuration.durationValue) <= 0 ||
+          !['days', 'months', 'years'].includes(String(matchingDuration.durationUnit || '').toLowerCase())) {
+        return res.status(400).json({
+          success: false,
+          message: 'Access duration is not configured for this exact content. Please contact the admin.'
+        });
+      }
+      accessDurationSnapshot = {
+        value: Number(matchingDuration.durationValue),
+        unit: String(matchingDuration.durationUnit).toLowerCase()
+      };
 
       const basePrice = Number(matchingPrice.price);
       const discount = Number(matchingPrice.discount || 0);
@@ -403,6 +474,8 @@ router.post('/create-order', authenticateToken, async (req, res) => {
       payment.set('language', courseDetails.language);
       payment.set('specialization', courseDetails.specialization);
       payment.set('contentKey', courseDetails.contentKey);
+      payment.set('accessDurationValue', accessDurationSnapshot?.value);
+      payment.set('accessDurationUnit', accessDurationSnapshot?.unit);
     }
 
     await payment.save();
@@ -572,13 +645,14 @@ router.post('/verify-payment', authenticateToken, async (req, res) => {
       });
     }
 
+    const successfulPurchaseAt = new Date();
     const purchase = {
       productType: courseContent ? COURSE_CONTENT_TYPE : paymentRecord.productType,
       productId: paymentRecord.productId,
       productTitle: paymentRecord.productTitle || 'Premium Content',
       amount: paymentRecord.amount,
-      purchasedAt: new Date(),
-      ...(courseContent ? { expiresAt: getCourseAccessExpiry(new Date()) } : {}),
+      purchasedAt: successfulPurchaseAt,
+      ...(courseContent ? { expiresAt: getExpiryFromPaymentRecord(paymentRecord, successfulPurchaseAt) } : {}),
       razorpayOrderId: orderId,
       razorpayPaymentId: paymentId
     };
@@ -694,13 +768,14 @@ router.post('/recover-payment/:orderId', authenticateToken, async (req, res) => 
       });
     }
 
+    const successfulPurchaseAt = captured.created_at ? new Date(Number(captured.created_at) * 1000) : new Date();
     const purchase = {
       productType: COURSE_CONTENT_TYPE,
       productId: String(paymentRecord.productId),
       productTitle: paymentRecord.productTitle || 'Premium Content',
       amount: paymentRecord.amount,
-      purchasedAt: new Date(),
-      expiresAt: getCourseAccessExpiry(new Date()),
+      purchasedAt: successfulPurchaseAt,
+      expiresAt: getExpiryFromPaymentRecord(paymentRecord, successfulPurchaseAt),
       razorpayOrderId: orderId,
       razorpayPaymentId: captured.id,
       course: paymentRecord.get('course') || '',
@@ -791,13 +866,14 @@ router.post('/recover-course-content', authenticateToken, async (req, res) => {
       return res.status(409).json({ success: false, hasAccess: false, message: 'No captured payment found for this order' });
     }
 
+    const successfulPurchaseAt = captured.created_at ? new Date(Number(captured.created_at) * 1000) : new Date();
     const purchase = {
       productType: COURSE_CONTENT_TYPE,
       productId: String(paymentRecord.productId),
       productTitle: paymentRecord.productTitle || 'Premium Content',
       amount: paymentRecord.amount,
-      purchasedAt: new Date(),
-      expiresAt: getCourseAccessExpiry(new Date()),
+      purchasedAt: successfulPurchaseAt,
+      expiresAt: getExpiryFromPaymentRecord(paymentRecord, successfulPurchaseAt),
       razorpayOrderId: paymentRecord.orderId,
       razorpayPaymentId: captured.id,
       course: paymentRecord.get('course') || '',

@@ -5,6 +5,7 @@ import {
   Video,
   BookOpen,
   CreditCard,
+  Clock,
   Users,
   Bell,
   Settings,
@@ -151,6 +152,11 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout }) => {
       id: "manage-price",
       label: "Manage Price",
       icon: <CreditCard size={22} />,
+    },
+    {
+      id: "set-time-duration",
+      label: "Set Time Duration",
+      icon: <Clock size={22} />,
     },
   ];
 

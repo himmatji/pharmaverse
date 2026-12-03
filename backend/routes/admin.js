@@ -15,6 +15,23 @@ const FreeMaterial = require("../models/FreeMaterial");
 const Notice = require("../models/Notice");
 const Payment = require("../models/Payment");
 const CoursePrice = require("../models/CoursePrice");
+// Backward-compatible schema extension for independently managed access durations.
+if (!CoursePrice.schema.path("contentDurations")) {
+  CoursePrice.schema.add({
+    contentDurations: [{
+      course: { type: String, required: true },
+      category: { type: String, required: true },
+      semester: { type: String, default: "" },
+      year: { type: String, default: "" },
+      language: { type: String, default: "" },
+      specialization: { type: String, default: "" },
+      durationValue: { type: Number, required: true, min: 1 },
+      durationUnit: { type: String, enum: ["days", "months", "years"], required: true },
+      updatedAt: { type: Date, default: Date.now },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }
+    }]
+  });
+}
 const InterviewMaterial = require("../models/InterviewMaterial");
 const PushSubscription = require("../models/PushSubscription");
 const webpush = require("web-push");
@@ -384,210 +401,80 @@ const protectDPharmNotes = async (req, res, next) => {
   try {
     const id = req.params.id;
     const requestedType = String(req.params.type || "note").toLowerCase();
-
-    // This middleware only handles Note documents.
     if (!["note", "notes"].includes(requestedType)) return next();
     if (!mongoose.Types.ObjectId.isValid(id)) return next();
 
     const note = await Note.findById(id).select(
-      "course category year language semester mpharmBranch branch"
+      "course branch category year language semester mpharmBranch"
     );
-
-    // Let the original file route return its normal 404 response.
     if (!note) return next();
 
     const normalize = (value) => String(value ?? "").trim().toLowerCase();
-    const course = normalize(note.course);
-    const category = normalize(note.category);
+    const rawCourse = normalize(note.course || note.branch);
+    const courseAliases = {
+      "bpharm": "B.Pharm", "b.pharm": "B.Pharm",
+      "dpharm": "D.Pharm", "d.pharm": "D.Pharm",
+      "mpharm": "M.Pharm", "m.pharm": "M.Pharm",
+      "pharmd": "Pharm.D", "pharm.d": "Pharm.D",
+      "phd": "PhD"
+    };
+    const course = courseAliases[rawCourse];
+    if (!course) return next();
 
-    // -------------------------------------------------------
-    // B.PHARM: Exam Crash Course / PYQs semester-wise access
-    // contentKey must match BPharm.jsx and payment.js:
-    // bpharm:exam-crash-course:semester:1
-    // bpharm:pyqs:semester:1
-    // -------------------------------------------------------
-    const isBPharm = course === "b.pharm" || course === "bpharm";
-    const isBPharmPaidCategory =
-      category === "notes" ||
-      category === "exam crash course" ||
-      category === "exam-crash-course" ||
-      category === "pyqs";
+    const rawCategory = normalize(note.category).replace(/[_]+/g, " ");
+    const categoryAliases = {
+      "notes": "Notes",
+      "exam crash course": "Exam Crash Course",
+      "exam-crash-course": "Exam Crash Course",
+      "pyqs": "PYQs"
+    };
+    const category = categoryAliases[rawCategory];
+    if (!category) return next();
 
-    if (isBPharm && isBPharmPaidCategory) {
-      const semesterNumber = Number.parseInt(note.semester, 10);
+    const semesterCourse = ["B.Pharm", "M.Pharm", "PhD"].includes(course);
+    const semester = semesterCourse ? String(note.semester ?? "").trim() : "";
+    const normalizeYearNumber = (value) => {
+      const match = String(value ?? "").trim().match(/(?:^|\D)([1-5])(?:\D|$)/);
+      return match ? match[1] : "";
+    };
+    const year = semesterCourse ? "" : normalizeYearNumber(note.year);
+    const language = course === "D.Pharm" ? normalize(note.language) : "";
+    const specialization = course === "M.Pharm"
+      ? String(note.mpharmBranch || note.branch || "").trim()
+      : "";
 
-      if (!Number.isInteger(semesterNumber) || semesterNumber < 1 || semesterNumber > 8) {
-        return res.status(403).json({
-          success: false,
-          paymentRequired: true,
-          message: "This B.Pharm file has an invalid semester setup"
-        });
-      }
-
-      const categorySlug =
-        category === "notes"
-          ? "notes"
-          : category === "exam crash course" || category === "exam-crash-course"
-            ? "exam-crash-course"
-            : "pyqs";
-      const contentKey = `bpharm:${categorySlug}:semester:${semesterNumber}`;
-      const scope = {
-        course: "B.Pharm",
-        category:
-          categorySlug === "notes"
-            ? "Notes"
-            : categorySlug === "exam-crash-course"
-              ? "Exam Crash Course"
-              : "PYQs",
-        semester: String(semesterNumber),
-        year: "",
-        language: "",
-        specialization: "",
-        contentKey
-      };
-
-      return authMiddleware(req, res, () => {
-        (async () => {
-          if (!req.user || req.user.type !== "user") {
-            return res.status(401).json({
-              success: false,
-              paymentRequired: true,
-              message: "Please login with your student account to access this B.Pharm content",
-              contentKey,
-              scope
-            });
-          }
-
-          const same = (a, b) => normalize(a) === normalize(b);
-          const priceDoc = await CoursePrice.findOne({}).lean();
-          const contentPrices = Array.isArray(priceDoc?.contentPrices)
-            ? priceDoc.contentPrices
-            : [];
-
-          const matchingPrice = contentPrices.find((entry) =>
-            entry &&
-            entry.isActive !== false &&
-            same(entry.course, scope.course) &&
-            same(entry.category, scope.category) &&
-            same(entry.semester, scope.semester) &&
-            same(entry.year, scope.year) &&
-            same(entry.language, scope.language) &&
-            same(entry.specialization, scope.specialization) &&
-            same(entry.contentKey, scope.contentKey)
-          );
-
-          const isFree = isContentPriceFree(matchingPrice);
-
-          // Find the exact active purchase for this content scope.
-          // The same purchase ID is stored with the download history.
-          const matchingPurchase = (req.user.purchasedItems || []).find((purchase) =>
-            purchase &&
-            isCoursePurchaseActive(purchase) &&
-            same(purchase.productId, scope.contentKey) &&
-            same(purchase.contentKey, scope.contentKey) &&
-            same(purchase.course, scope.course) &&
-            same(purchase.category, scope.category) &&
-            same(purchase.semester, scope.semester) &&
-            same(purchase.year, scope.year) &&
-            same(purchase.language, scope.language) &&
-            same(purchase.specialization, scope.specialization)
-          );
-
-          if (!isFree && !matchingPurchase) {
-            return res.status(403).json({
-              success: false,
-              paymentRequired: true,
-              message: `Payment required for B.Pharm ${scope.category} Semester ${semesterNumber}`,
-              contentKey,
-              scope
-            });
-          }
-
-          // Free downloads remain unlinked; paid downloads point to the
-          // exact purchase that granted access.
-          req.coursePurchaseId = !isFree && matchingPurchase
-            ? matchingPurchase._id
-            : null;
-          req.courseContentKey = contentKey;
-
-          return next();
-        })().catch((error) => {
-          console.error("B.Pharm content access check error:", error);
-          if (!res.headersSent) {
-            return res.status(500).json({
-              success: false,
-              message: "Unable to verify B.Pharm content access"
-            });
-          }
-        });
-      });
+    if ((semesterCourse && (!/^\d+$/.test(semester) || Number(semester) < 1 || Number(semester) > (course === "B.Pharm" ? 8 : course === "M.Pharm" ? 4 : 6))) ||
+        (!semesterCourse && !year) ||
+        (course === "D.Pharm" && !["hindi", "english"].includes(language)) ||
+        (course === "M.Pharm" && !specialization)) {
+      return res.status(403).json({ success: false, paymentRequired: true, message: "This file has an invalid course/semester/year/language setup" });
     }
 
-    // -------------------------------------------------------
-    // Existing D.PHARM protection: preserve existing behavior.
-    // -------------------------------------------------------
-    if (course !== "d.pharm") return next();
+    const scope = { course, category, semester, year, language, specialization };
+    const same = (a, b) => normalize(a) === normalize(b);
 
-    // Only a logged-in student may access paid D.Pharm content.
     return authMiddleware(req, res, () => {
       (async () => {
         if (!req.user || req.user.type !== "user") {
-          return res.status(403).json({
-            success: false,
-            message: "Please login with your student account to access D.Pharm content"
-          });
+          return res.status(401).json({ success: false, paymentRequired: true, message: "Please login with your student account to access this content", scope });
         }
-
-        const normalizedYear = normalizeDPharmYear(note.year);
-        const yearNumber = normalizedYear === "1st Year" ? "1" :
-          normalizedYear === "2nd Year" ? "2" : "";
-        const language = normalize(note.language);
-
-        if (!yearNumber || !["hindi", "english"].includes(language)) {
-          return res.status(403).json({
-            success: false,
-            message: "This D.Pharm file has an invalid year or language setup"
-          });
-        }
-
-        // Must match DPharm.jsx getDPharmContentKey() exactly.
-        const contentKey = `d.pharm|notes|${yearNumber}|${language}`;
-        const scope = {
-          course: "d.pharm",
-          category: "notes",
-          semester: "",
-          year: yearNumber,
-          language,
-          specialization: "",
-          contentKey
-        };
-        const same = (a, b) => normalize(a) === normalize(b);
 
         const priceDoc = await CoursePrice.findOne({}).lean();
-        const contentPrices = Array.isArray(priceDoc?.contentPrices)
-          ? priceDoc.contentPrices
-          : [];
-
-        const matchingPrice = contentPrices.find((entry) =>
-          entry &&
+        const contentPrices = Array.isArray(priceDoc?.contentPrices) ? priceDoc.contentPrices : [];
+        const matchingPrice = contentPrices.find((entry) => entry &&
           entry.isActive !== false &&
           same(entry.course, scope.course) &&
           same(entry.category, scope.category) &&
           same(entry.semester, scope.semester) &&
           same(entry.year, scope.year) &&
           same(entry.language, scope.language) &&
-          same(entry.specialization, scope.specialization) &&
-          same(entry.contentKey, scope.contentKey)
+          same(entry.specialization, scope.specialization)
         );
-
         const isFree = isContentPriceFree(matchingPrice);
 
-        // Find the exact active purchase for this D.Pharm year/language scope.
         const matchingPurchase = (req.user.purchasedItems || []).find((purchase) =>
           purchase &&
           isCoursePurchaseActive(purchase) &&
-          same(purchase.productId, scope.contentKey) &&
-          same(purchase.contentKey, scope.contentKey) &&
           same(purchase.course, scope.course) &&
           same(purchase.category, scope.category) &&
           same(purchase.semester, scope.semester) &&
@@ -597,39 +484,29 @@ const protectDPharmNotes = async (req, res, next) => {
         );
 
         if (!isFree && !matchingPurchase) {
+          const scopeLabel = semesterCourse ? `Semester ${semester}` : `Year ${year}`;
           return res.status(403).json({
             success: false,
             paymentRequired: true,
-            message: `Payment required for D.Pharm ${normalize(note.category)} - ${language} Year ${yearNumber}`,
-            contentKey,
+            message: `Payment required for ${course} ${category} ${scopeLabel}${language ? ` (${language})` : ""}${specialization ? ` - ${specialization}` : ""}`,
             scope
           });
         }
 
-        // Free downloads remain unlinked; paid downloads point to the
-        // exact purchase that granted access.
-        req.coursePurchaseId = !isFree && matchingPurchase
-          ? matchingPurchase._id
-          : null;
-        req.courseContentKey = contentKey;
-
+        req.coursePurchaseId = !isFree && matchingPurchase ? matchingPurchase._id : null;
+        req.courseContentKey = String(
+          matchingPurchase?.contentKey || matchingPrice?.contentKey ||
+          [course, category, semester, year, language, specialization].filter(Boolean).join("|")
+        );
         return next();
       })().catch((error) => {
-        console.error("D.Pharm content access check error:", error);
-        if (!res.headersSent) {
-          return res.status(500).json({
-            success: false,
-            message: "Unable to verify D.Pharm content access"
-          });
-        }
+        console.error("Course content access check error:", error);
+        if (!res.headersSent) return res.status(500).json({ success: false, message: "Unable to verify course content access" });
       });
     });
   } catch (error) {
     console.error("Course content payment protection error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Unable to verify course content access"
-    });
+    return res.status(500).json({ success: false, message: "Unable to verify course content access" });
   }
 };
 
@@ -4436,6 +4313,90 @@ const adminCanManageContentPrice = (admin, contentPrice) => {
   const allowedCourses = admin.permissions?.courses || [];
   return allowedCourses.includes(contentPrice.course);
 };
+
+// =========================================================
+// COURSE CONTENT ACCESS DURATION (independent from Manage Price)
+// =========================================================
+const normalizeContentDurations = (input) => {
+  if (!Array.isArray(input)) return { error: "contentDurations must be an array" };
+  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD"];
+  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs"];
+  const seen = new Set();
+  const value = [];
+  for (const raw of input) {
+    const item = raw || {};
+    const course = String(item.course || "").trim();
+    const category = String(item.category || "").trim();
+    const semester = String(item.semester || "").trim();
+    const year = String(item.year || "").trim();
+    const language = String(item.language || "").trim().toLowerCase();
+    const specialization = String(item.specialization || "").trim();
+    const durationValue = Number(item.durationValue);
+    const durationUnit = String(item.durationUnit || "").trim().toLowerCase();
+    if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
+        !Number.isInteger(durationValue) || durationValue <= 0 ||
+        !["days", "months", "years"].includes(durationUnit)) {
+      return { error: "Invalid course, category or duration value/unit" };
+    }
+    if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
+        (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||
+        (course === "D.Pharm" && !["hindi", "english"].includes(language)) ||
+        (course !== "D.Pharm" && language) ||
+        (course === "M.Pharm" && !specialization) ||
+        (course !== "M.Pharm" && specialization)) {
+      return { error: `Invalid semester/year/language/specialization identity for ${course}` };
+    }
+    const key = [course, category, semester, year, language, specialization].join("::");
+    if (seen.has(key)) return { error: "Duplicate duration identity found" };
+    seen.add(key);
+    value.push({ course, category, semester, year, language, specialization,
+      durationValue, durationUnit, updatedAt: new Date() });
+  }
+  return { value };
+};
+
+router.get("/course-durations", adminAuth, async (req, res) => {
+  try {
+    const record = await CoursePrice.findOne().lean();
+    let contentDurations = Array.isArray(record?.contentDurations) ? record.contentDurations : [];
+    if (req.admin?.role !== "super_admin") {
+      const allowed = req.admin?.permissions?.courses || [];
+      contentDurations = contentDurations.filter((item) => allowed.includes(item.course));
+    }
+    return res.json({ success: true, contentDurations });
+  } catch (error) {
+    console.error("Course durations GET error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch course durations" });
+  }
+});
+
+router.put("/course-durations", adminAuth, async (req, res) => {
+  try {
+    const normalized = normalizeContentDurations(req.body?.contentDurations);
+    if (normalized.error) return res.status(400).json({ success: false, message: normalized.error });
+    const allowed = req.admin?.permissions?.courses || [];
+    const disallowed = normalized.value.find((item) => req.admin?.role !== "super_admin" && !allowed.includes(item.course));
+    if (disallowed) return res.status(403).json({ success: false, message: `No permission to manage durations for ${disallowed.course}` });
+
+    let record = await CoursePrice.findOne();
+    if (!record) record = new CoursePrice();
+    const existing = Array.isArray(record.contentDurations)
+      ? record.contentDurations.map((entry) => typeof entry.toObject === "function" ? entry.toObject() : entry)
+      : [];
+    if (req.admin?.role === "super_admin") {
+      record.contentDurations = normalized.value.map((item) => ({ ...item, updatedBy: req.admin?.id || null }));
+    } else {
+      const retained = existing.filter((item) => !allowed.includes(item.course));
+      record.contentDurations = [...retained, ...normalized.value.map((item) => ({ ...item, updatedBy: req.admin?.id || null }))];
+    }
+    await record.save();
+    const saved = Array.isArray(record.contentDurations) ? record.contentDurations.map((entry) => typeof entry.toObject === "function" ? entry.toObject() : entry) : [];
+    return res.json({ success: true, message: "Course access durations updated successfully", contentDurations: req.admin?.role === "super_admin" ? saved : saved.filter((item) => allowed.includes(item.course)) });
+  } catch (error) {
+    console.error("Course durations PUT error:", error);
+    return res.status(500).json({ success: false, message: "Failed to update course durations" });
+  }
+});
 
 router.get("/course-prices", adminAuth, async (req, res) => {
   try {
