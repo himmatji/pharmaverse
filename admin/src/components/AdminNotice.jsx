@@ -500,17 +500,30 @@ function AdminNotice() {
       const rawLink = form.linkUrl.trim();
       const linkUrl = rawLink ? safeHttpUrl(rawLink) : "";
 
-      if (!title) return setError("Title required hai.");
-      if (form.noticeType === "text" && !message) return setError("Message required hai.");
-      if (form.noticeType === "image" && !form.imageUrl && !selectedImage) {
-         return setError("Image required hai.");
-      }
-      if (form.noticeType === "link" && !linkUrl) return setError("Valid Link required hai.");
-      if (form.noticeType === "mixed" && (!message || (!form.imageUrl && !selectedImage) || !linkUrl)) {
-         return setError("Mixed notice ke liye Message, Image aur Link teeno required hain.");
-      }
+      // Title, message, image aur link optional hain in Mixed mode.
+      // Mixed notice mein kam-se-kam ek actual detail honi chahiye.
       if (rawLink && !linkUrl) {
          return setError("Link valid http:// ya https:// URL hona chahiye.");
+      }
+
+      if (form.noticeType === "text" && !message) {
+         return setError("Message likhna zaroori hai.");
+      }
+      if (form.noticeType === "image" && !form.imageUrl && !selectedImage) {
+         return setError("Image upload karna zaroori hai.");
+      }
+      if (form.noticeType === "link" && !linkUrl) {
+         return setError("Valid Link URL dena zaroori hai.");
+      }
+      if (
+         form.noticeType === "mixed" &&
+         !title &&
+         !message &&
+         !form.imageUrl &&
+         !selectedImage &&
+         !linkUrl
+      ) {
+         return setError("Mixed notice mein kam-se-kam Title, Message, Photo ya Link mein se ek detail add karein.");
       }
 
       try {
