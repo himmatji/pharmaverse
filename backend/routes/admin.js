@@ -127,30 +127,15 @@ const sendNoticePushNotifications = async (notice) => {
       return;
     }
 
-    // Keep the message and image in the exact fields understood by
-    // Android Chrome's Service Worker notification options.
-    const noticeTitle = String(notice.title || "PharmaVerse Notice").trim();
-    const noticeMessage = String(
-      notice.description || notice.message || ""
-    ).trim();
-    const noticeImage = String(notice.imageUrl || notice.image || "").trim();
-    const noticeLink = String(notice.linkUrl || "").trim();
-
     const payload = JSON.stringify({
-      title: noticeTitle,
-      // Text/mixed notices show the admin-entered description. Image-only
-      // notices get a clear fallback instead of the old generic message.
-      body: noticeMessage || (noticeImage
-        ? "A new image notice has been published."
-        : "A new notice has been published on PharmaVerse."),
+      title: notice.title || "PharmaVerse Notice",
+      body: notice.description || "You have a new notice.",
       noticeId: String(notice._id),
-      // Android Chrome reads "image"; imageUrl is kept for SW compatibility.
-      image: noticeImage || undefined,
-      imageUrl: noticeImage,
-      // Open the admin-provided link when the user taps the notification.
+      // Open the admin-provided link when the user taps the push notification.
       // Fall back to the PharmaVerse home page when no link was added.
-      url: noticeLink || "/",
-      linkUrl: noticeLink,
+      url: notice.linkUrl || "/",
+      imageUrl: notice.imageUrl || "",
+      linkUrl: notice.linkUrl || "",
       linkText: notice.linkText || "Open link"
     });
 
@@ -4334,6 +4319,25 @@ const normalizeCoursePrices = (source = {}) => {
   return result;
 };
 
+const parseAccessDuration = (raw) => {
+  const text = String(raw || "6 months").trim().toLowerCase();
+  if (!text) return { error: "Set Time Duration is required (example: 5 days 4 months 5 years)" };
+  const pattern = /(\d+)\s*(days?|months?|years?)/g;
+  const matches = [...text.matchAll(pattern)];
+  const residue = text.replace(pattern, "").replace(/[\s,]+/g, "").trim();
+  if (!matches.length || residue) return { error: `Invalid duration: ${raw}` };
+  const result = { durationText: text, durationDays: 0, durationMonths: 0, durationYears: 0 };
+  const seen = new Set();
+  for (const match of matches) {
+    const amount = Number(match[1]);
+    const unit = match[2].startsWith("day") ? "days" : match[2].startsWith("month") ? "months" : "years";
+    if (!Number.isSafeInteger(amount) || amount <= 0 || seen.has(unit)) return { error: "Duration must use positive whole numbers and each unit only once" };
+    seen.add(unit);
+    result[unit === "days" ? "durationDays" : unit === "months" ? "durationMonths" : "durationYears"] = amount;
+  }
+  return { value: result };
+};
+
 const normalizeContentPrice = (raw, index) => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { error: `Content price at position ${index + 1} must be an object` };
@@ -4349,6 +4353,8 @@ const normalizeContentPrice = (raw, index) => {
   const accessType = String(raw.accessType || "paid").trim().toLowerCase();
   const price = Number(raw.price ?? 0);
   const discount = Number(raw.discount ?? 0);
+  const duration = parseAccessDuration(raw.durationText);
+  if (duration.error) return { error: `Set Time Duration at position ${index + 1}: ${duration.error}` };
   const isActive = raw.isActive === undefined
     ? true
     : ![false, 0, "false", "0"].includes(raw.isActive);
@@ -4393,6 +4399,7 @@ const normalizeContentPrice = (raw, index) => {
       accessType,
       price: accessType === "free" ? 0 : price,
       discount: accessType === "free" ? 0 : discount,
+      ...duration.value,
       isActive
     }
   };
