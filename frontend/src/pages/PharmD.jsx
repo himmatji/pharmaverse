@@ -1813,7 +1813,7 @@ const PharmD = () => {
       )}
 
       {/* HERO */}
-      <div className="w-screen bg-gradient-to-br from-[#0a1628] via-[#0f2847] to-[#1a3a5c] overflow-hidden relative left-1/2 right-1/2 -ml-[50vw] -mr-[50vw]">
+     <div className="w-screen mt-[80px] md:mt-[110px] bg-gradient-to-br from-[#0a1628] via-[#0f2847] to-[#1a3a5c] overflow-hidden relative left-1/2 right-1/2 -ml-[50vw] -mr-[50vw]">
         <div className="relative h-[320px] sm:h-[390px] md:h-[470px] w-full">
           <div
             className="absolute inset-0 w-full h-full bg-cover bg-center bg-no-repeat"

@@ -102,9 +102,8 @@ const Navbar = () => {
   const searchRef = useRef(null);
   const autoPopupTimerRef = useRef(null);
   const hasLoadedOnceRef = useRef(false);
-  // Tracks every notice ID that has already triggered the auto popup this session.
-  // Ensures each notice shows the popup exactly once — never every 10 seconds.
-  const popupShownThisSessionRef = useRef(new Set());
+  // Popup-seen IDs are persisted per user so a page reload never repeats
+  // the same notice popup. "Seen" is separate from "read".
 
   /* =========================================================
      AUTH
@@ -208,9 +207,33 @@ const Navbar = () => {
           return 0;
         };
 
+        // Store popup-seen IDs in localStorage, scoped to this user.
+        // This survives reloads and browser restarts without marking notices read.
+        const popupUserKey = String(
+          currentUserId ||
+          user?.email ||
+          user?.mobile ||
+          token
+        );
+        const popupSeenStorageKey =
+          `pharmaverse:notification-popup-seen:${popupUserKey}`;
+
+        let popupSeenIds = [];
+        try {
+          const savedIds = JSON.parse(
+            localStorage.getItem(popupSeenStorageKey) || "[]"
+          );
+          if (Array.isArray(savedIds)) {
+            popupSeenIds = savedIds.map((id) => String(id));
+          }
+        } catch (storageError) {
+          console.warn("Could not read notification popup history:", storageError);
+        }
+
+        const popupSeenSet = new Set(popupSeenIds);
         const unseenUnreadItems = unreadItems.filter((notice) => {
           const noticeId = String(notice._id || notice.id || "");
-          return noticeId && !popupShownThisSessionRef.current.has(noticeId);
+          return noticeId && !popupSeenSet.has(noticeId);
         });
 
         if (
@@ -222,12 +245,23 @@ const Navbar = () => {
             (a, b) => getNoticeTimestamp(b) - getNoticeTimestamp(a)
           )[0];
 
-          // Mark every notice in this batch as popup-seen, not read.
-          // This prevents old notices from appearing one after another.
+          // Mark the whole unseen batch as popup-seen BEFORE showing the popup.
+          // Therefore 5-6 notices received while the student was logged out
+          // produce only one popup (the newest), and none repeat after reload.
+          // This does NOT mark any notice as read or change the bell badge.
           unseenUnreadItems.forEach((notice) => {
             const noticeId = String(notice._id || notice.id || "");
-            if (noticeId) popupShownThisSessionRef.current.add(noticeId);
+            if (noticeId) popupSeenSet.add(noticeId);
           });
+
+          try {
+            localStorage.setItem(
+              popupSeenStorageKey,
+              JSON.stringify(Array.from(popupSeenSet))
+            );
+          } catch (storageError) {
+            console.warn("Could not save notification popup history:", storageError);
+          }
 
           setSelectedNotification(newestNotice);
           setShowNotifications(true);
