@@ -1,12 +1,26 @@
-
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
-/*
- * PharmaVerse User model.
- * Backward-compatible: keeps existing authentication, password reset,
- * session fields, and legacy purchase fields.
- */
+
+
+const normalizePurchaseLanguage = (value) => {
+  if (typeof value !== 'string') return value;
+
+  const cleaned = value.trim();
+  if (!cleaned) return undefined;
+
+  const normalized = cleaned.toLowerCase();
+
+  const languageMap = {
+    hindi: 'Hindi',
+    english: 'English',
+    both: 'Both',
+    other: 'Other'
+  };
+
+  return languageMap[normalized] || cleaned;
+};
+
 
 const purchasedItemSchema = new mongoose.Schema({
   productType: {
@@ -61,7 +75,20 @@ const purchasedItemSchema = new mongoose.Schema({
 
   language: {
     type: String,
-    enum: ['Hindi', 'English', 'Both', 'Other']
+    enum: [
+      'Hindi',
+      'English',
+      'Both',
+      'Other',
+      // Backward compatibility for already-stored lowercase values.
+      'hindi',
+      'english',
+      'both',
+      'other'
+    ],
+    trim: true,
+    set: normalizePurchaseLanguage,
+    default: undefined
   },
 
   specialization: {
