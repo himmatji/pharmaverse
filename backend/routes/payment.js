@@ -12,16 +12,16 @@ if (!CoursePrice.schema.path('contentDurations')) {
     course: { type: String, required: true }, category: { type: String, required: true },
     semester: { type: String, default: '' }, year: { type: String, default: '' },
     language: { type: String, default: '' }, specialization: { type: String, default: '' },
-    durationValue: { type: Number, required: true, min: 1 },
-    durationUnit: { type: String, enum: ['days', 'months', 'years'], required: true },
+    durationValue: { type: Number, required: true, min: 0.001 },
+    durationUnit: { type: String, enum: ['minutes', 'hours', 'days', 'months', 'years'], required: true },
     updatedAt: { type: Date, default: Date.now }, updatedBy: { type: require('mongoose').Schema.Types.ObjectId, ref: 'Admin', default: null }
   }] });
 }
 // Add optional duration snapshot fields without disturbing older Payment records.
 if (!Payment.schema.path('accessDurationValue')) {
   Payment.schema.add({
-    accessDurationValue: { type: Number, min: 1, default: null },
-    accessDurationUnit: { type: String, enum: ['days', 'months', 'years'], default: null }
+    accessDurationValue: { type: Number, min: 0.001, default: null },
+    accessDurationUnit: { type: String, enum: ['minutes', 'hours', 'days', 'months', 'years'], default: null }
   });
 }
 
@@ -88,17 +88,29 @@ const normalizeUserLanguage = (value) => {
 
 const COURSE_ACCESS_MONTHS = 6;
 
-// Days are elapsed-hour durations (5 days = exactly 120 hours). Months/years
-// use calendar arithmetic with end-of-month clamping.
+// Minutes, hours and days use exact elapsed time. Months/years use calendar
+// arithmetic with end-of-month clamping and therefore require whole numbers.
 const getConfiguredCourseAccessExpiry = (purchasedAt, durationValue, durationUnit) => {
   const start = new Date(purchasedAt);
   const value = Number(durationValue);
   const unit = String(durationUnit || '').toLowerCase();
-  if (!Number.isFinite(start.getTime()) || !Number.isInteger(value) || value <= 0) {
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(value) || value <= 0) {
     throw new Error('Invalid course access duration snapshot');
   }
-  if (unit === 'days') return new Date(start.getTime() + value * 24 * 60 * 60 * 1000);
-  if (unit !== 'months' && unit !== 'years') throw new Error('Invalid course access duration unit');
+
+  const elapsedUnits = {
+    minutes: 60 * 1000,
+    hours: 60 * 60 * 1000,
+    days: 24 * 60 * 60 * 1000
+  };
+  if (Object.prototype.hasOwnProperty.call(elapsedUnits, unit)) {
+    return new Date(start.getTime() + value * elapsedUnits[unit]);
+  }
+
+  if (!['months', 'years'].includes(unit) || !Number.isInteger(value)) {
+    throw new Error('Invalid course access duration unit or value');
+  }
+
   const monthsToAdd = unit === 'years' ? value * 12 : value;
   const result = new Date(start);
   const originalDay = result.getDate();
@@ -382,17 +394,20 @@ router.post('/create-order', authenticateToken, async (req, res) => {
         normalizeComparable(entry.language) === normalizeComparable(courseDetails.language) &&
         normalizeComparable(entry.specialization) === normalizeComparable(courseDetails.specialization)
       );
-      if (!matchingDuration || !Number.isInteger(Number(matchingDuration.durationValue)) ||
-          Number(matchingDuration.durationValue) <= 0 ||
-          !['days', 'months', 'years'].includes(String(matchingDuration.durationUnit || '').toLowerCase())) {
+      const configuredDurationValue = Number(matchingDuration?.durationValue);
+      const configuredDurationUnit = String(matchingDuration?.durationUnit || '').toLowerCase();
+      if (!matchingDuration || !Number.isFinite(configuredDurationValue) ||
+          configuredDurationValue <= 0 ||
+          !['minutes', 'hours', 'days', 'months', 'years'].includes(configuredDurationUnit) ||
+          (['months', 'years'].includes(configuredDurationUnit) && !Number.isInteger(configuredDurationValue))) {
         return res.status(400).json({
           success: false,
           message: 'Access duration is not configured for this exact content. Please contact the admin.'
         });
       }
       accessDurationSnapshot = {
-        value: Number(matchingDuration.durationValue),
-        unit: String(matchingDuration.durationUnit).toLowerCase()
+        value: configuredDurationValue,
+        unit: configuredDurationUnit
       };
 
       const basePrice = Number(matchingPrice.price);

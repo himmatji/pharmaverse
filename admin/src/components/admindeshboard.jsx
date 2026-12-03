@@ -1066,8 +1066,17 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   };
 
   const saveContentDurations = async () => {
-    const invalid = contentDurations.find((item) => !Number.isFinite(Number(item.durationValue)) || Number(item.durationValue) <= 0 || !["days", "months", "years"].includes(item.durationUnit));
-    if (invalid) { alert("Har duration positive honi chahiye aur unit days/months/years honi chahiye."); return; }
+    const invalid = contentDurations.find((item) => {
+      const value = Number(item.durationValue);
+      const unit = String(item.durationUnit || "").toLowerCase();
+      return !Number.isFinite(value) || value <= 0 ||
+        !["minutes", "hours", "days", "months", "years"].includes(unit) ||
+        (["months", "years"].includes(unit) && !Number.isInteger(value));
+    });
+    if (invalid) {
+      alert("Duration positive honi chahiye. Minutes/Hours/Days decimal ho sakte hain; Months/Years whole number hone chahiye.");
+      return;
+    }
     setSavingDurations(true);
     try {
       const headers = getAuthHeaders();
@@ -2734,9 +2743,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-slate-100"><h3 className="font-bold text-slate-800">{durationCourse} · {durationCategory}</h3><p className="text-xs text-slate-500 mt-1">Har semester/year ki duration alag set karein.</p></div>
-                {loadingDurations ? <div className="p-8 text-center text-slate-500">Loading duration settings...</div> : <div className="divide-y divide-slate-100">{rows.map((row) => <div key={durationIdentityKey(row.identity)} className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_150px_150px] gap-3 items-center"><div><div className="font-semibold text-sm text-slate-800">{row.label}</div><div className="text-xs text-slate-400">{row.identity.specialization || durationCourse}{row.identity.language ? ` · ${row.identity.language}` : ""}</div></div><input type="number" min="1" step="1" placeholder="Duration" value={row.durationValue} onChange={(e) => updateContentDuration(row.identity, "durationValue", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200"/><select value={row.durationUnit} onChange={(e) => updateContentDuration(row.identity, "durationUnit", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white"><option value="days">Days</option><option value="months">Months</option><option value="years">Years</option></select></div>)}</div>}
+                {loadingDurations ? <div className="p-8 text-center text-slate-500">Loading duration settings...</div> : <div className="divide-y divide-slate-100">{rows.map((row) => <div key={durationIdentityKey(row.identity)} className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_150px_150px] gap-3 items-center"><div><div className="font-semibold text-sm text-slate-800">{row.label}</div><div className="text-xs text-slate-400">{row.identity.specialization || durationCourse}{row.identity.language ? ` · ${row.identity.language}` : ""}</div></div><input type="number" min="0.001" step="any" inputMode="decimal" placeholder="Duration" value={row.durationValue} onChange={(e) => updateContentDuration(row.identity, "durationValue", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200"/><select value={row.durationUnit} onChange={(e) => updateContentDuration(row.identity, "durationUnit", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white"><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option><option value="months">Months</option><option value="years">Years</option></select></div>)}</div>}
               </div>
-              <p className="text-xs text-slate-500 mt-4">Note: Duration payment successful hone ke timestamp se start hogi. Example: 5 days = exactly 120 hours.</p>
+              <p className="text-xs text-slate-500 mt-4">Note: Duration successful payment ke exact timestamp se start hogi. Minutes, hours aur days decimal mein set kar sakte hain; e.g. 1.3 hours = 78 minutes.</p>
             </div>;
           }
           if (isBranchTab()) return renderUploadTab();

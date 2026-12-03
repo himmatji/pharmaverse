@@ -25,8 +25,8 @@ if (!CoursePrice.schema.path("contentDurations")) {
       year: { type: String, default: "" },
       language: { type: String, default: "" },
       specialization: { type: String, default: "" },
-      durationValue: { type: Number, required: true, min: 1 },
-      durationUnit: { type: String, enum: ["days", "months", "years"], required: true },
+      durationValue: { type: Number, required: true, min: 0.001 },
+      durationUnit: { type: String, enum: ["minutes", "hours", "days", "months", "years"], required: true },
       updatedAt: { type: Date, default: Date.now },
       updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }
     }]
@@ -4334,9 +4334,10 @@ const normalizeContentDurations = (input) => {
     const durationValue = Number(item.durationValue);
     const durationUnit = String(item.durationUnit || "").trim().toLowerCase();
     if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
-        !Number.isInteger(durationValue) || durationValue <= 0 ||
-        !["days", "months", "years"].includes(durationUnit)) {
-      return { error: "Invalid course, category or duration value/unit" };
+        !Number.isFinite(durationValue) || durationValue <= 0 ||
+        !["minutes", "hours", "days", "months", "years"].includes(durationUnit) ||
+        (["months", "years"].includes(durationUnit) && !Number.isInteger(durationValue))) {
+      return { error: "Invalid course, category or duration value/unit. Months and years must be whole numbers." };
     }
     if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
         (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||
