@@ -730,7 +730,7 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess }) => {
 
                     autoComplete="email"
 
-                    placeholder="Email (Optional)"
+                    placeholder="Email"
 
                     value={email}
 
@@ -756,7 +756,15 @@ const AuthModal = ({ isOpen, onClose, onLoginSuccess }) => {
 
                     autoComplete="tel-national"
 
-                    placeholder="10-digit Mobile (Optional)"
+
+
+
+
+
+
+                    
+
+                    placeholder="10-digit Mobile "
 
                     value={mobile}
 
