@@ -463,12 +463,14 @@ const Profile = () => {
     return formatDate(date);
   };
 
-  // Expiry is calculated and saved by the backend using the duration
-  // configured by the admin at the time of purchase. Never hardcode 6 months here.
   const getExpiryDate = (purchase) => {
-    if (!purchase?.expiresAt) return null;
-    const expiry = new Date(purchase.expiresAt);
-    return Number.isNaN(expiry.getTime()) ? null : expiry;
+    if (!purchase) return null;
+    if (purchase.expiresAt) return new Date(purchase.expiresAt);
+    const start = purchase.purchasedAt ? new Date(purchase.purchasedAt) : null;
+    if (!start || Number.isNaN(start.getTime())) return null;
+    const expiry = new Date(start);
+    expiry.setMonth(expiry.getMonth() + 6);
+    return expiry;
   };
 
   const getCountdown = (purchase) => {

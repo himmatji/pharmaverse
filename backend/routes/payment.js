@@ -66,53 +66,13 @@ const normalizeUserLanguage = (value) => {
 
 };
 
-// Runtime schema extension keeps existing Payment model files backward compatible.
-Payment.schema.add({
-  durationText: { type: String, default: "6 months" },
-  durationDays: { type: Number, default: 0 },
-  durationMonths: { type: Number, default: 6 },
-  durationYears: { type: Number, default: 0 }
-});
+const COURSE_ACCESS_MONTHS = 6;
 
-const parseAccessDuration = (rawText = "6 months") => {
-  const text = String(rawText || "6 months").trim().toLowerCase();
-  const pattern = /(\d+)\s*(days?|months?|years?)/g;
-  const matches = [...text.matchAll(pattern)];
-  const residue = text.replace(pattern, "").replace(/[\s,]+/g, "").trim();
-  if (!matches.length || residue) throw new Error("Invalid configured access duration");
-  const result = { durationText: text, durationDays: 0, durationMonths: 0, durationYears: 0 };
-  const seen = new Set();
-  for (const match of matches) {
-    const amount = Number(match[1]);
-    const unit = match[2].startsWith("day") ? "days" : match[2].startsWith("month") ? "months" : "years";
-    if (!Number.isSafeInteger(amount) || amount <= 0 || seen.has(unit)) throw new Error("Invalid configured access duration");
-    seen.add(unit);
-    result[unit === "days" ? "durationDays" : unit === "months" ? "durationMonths" : "durationYears"] = amount;
-  }
-  return result;
-};
-
-const getCourseAccessExpiry = (purchasedAt = new Date(), duration = {}) => {
+const getCourseAccessExpiry = (purchasedAt = new Date()) => {
   const expiry = new Date(purchasedAt);
-  const years = Number(duration.durationYears ?? 0);
-  const months = Number(duration.durationMonths ?? 6);
-  const days = Number(duration.durationDays ?? 0);
-  const day = expiry.getDate();
-  expiry.setDate(1);
-  expiry.setFullYear(expiry.getFullYear() + years);
-  expiry.setMonth(expiry.getMonth() + months);
-  const lastDay = new Date(expiry.getFullYear(), expiry.getMonth() + 1, 0).getDate();
-  expiry.setDate(Math.min(day, lastDay));
-  expiry.setDate(expiry.getDate() + days);
+  expiry.setMonth(expiry.getMonth() + COURSE_ACCESS_MONTHS);
   return expiry;
 };
-
-const getPaymentDuration = (paymentRecord) => ({
-  durationText: paymentRecord?.get?.("durationText") || paymentRecord?.durationText || "6 months",
-  durationDays: Number(paymentRecord?.get?.("durationDays") ?? paymentRecord?.durationDays ?? 0),
-  durationMonths: Number(paymentRecord?.get?.("durationMonths") ?? paymentRecord?.durationMonths ?? 6),
-  durationYears: Number(paymentRecord?.get?.("durationYears") ?? paymentRecord?.durationYears ?? 0)
-});
 
 const isPurchaseActive = (item, now = new Date()) => {
   // Only scoped course-content purchases use the six-month expiry.
@@ -312,7 +272,6 @@ router.post('/create-order', authenticateToken, async (req, res) => {
     // The admin-managed CoursePrice.contentPrices entry is the price source.
     // Legacy product types retain the previous amount-based contract.
     let amount;
-    let courseDuration = parseAccessDuration("6 months");
 
     if (interviewMaterial) {
       const CoursePrice = require('../models/CoursePrice');
@@ -381,7 +340,6 @@ router.post('/create-order', authenticateToken, async (req, res) => {
         });
       }
 
-      courseDuration = parseAccessDuration(matchingPrice.durationText || "6 months");
       amount = Math.round(basePrice * (1 - discount / 100) * 100) / 100;
 
       if (amount <= 0) {
@@ -445,10 +403,6 @@ router.post('/create-order', authenticateToken, async (req, res) => {
       payment.set('language', courseDetails.language);
       payment.set('specialization', courseDetails.specialization);
       payment.set('contentKey', courseDetails.contentKey);
-      payment.set('durationText', courseDuration.durationText);
-      payment.set('durationDays', courseDuration.durationDays);
-      payment.set('durationMonths', courseDuration.durationMonths);
-      payment.set('durationYears', courseDuration.durationYears);
     }
 
     await payment.save();
@@ -624,7 +578,7 @@ router.post('/verify-payment', authenticateToken, async (req, res) => {
       productTitle: paymentRecord.productTitle || 'Premium Content',
       amount: paymentRecord.amount,
       purchasedAt: new Date(),
-      ...(courseContent ? { expiresAt: getCourseAccessExpiry(new Date(), getPaymentDuration(paymentRecord)) } : {}),
+      ...(courseContent ? { expiresAt: getCourseAccessExpiry(new Date()) } : {}),
       razorpayOrderId: orderId,
       razorpayPaymentId: paymentId
     };
@@ -746,7 +700,7 @@ router.post('/recover-payment/:orderId', authenticateToken, async (req, res) => 
       productTitle: paymentRecord.productTitle || 'Premium Content',
       amount: paymentRecord.amount,
       purchasedAt: new Date(),
-      expiresAt: getCourseAccessExpiry(new Date(), getPaymentDuration(paymentRecord)),
+      expiresAt: getCourseAccessExpiry(new Date()),
       razorpayOrderId: orderId,
       razorpayPaymentId: captured.id,
       course: paymentRecord.get('course') || '',
@@ -843,7 +797,7 @@ router.post('/recover-course-content', authenticateToken, async (req, res) => {
       productTitle: paymentRecord.productTitle || 'Premium Content',
       amount: paymentRecord.amount,
       purchasedAt: new Date(),
-      expiresAt: getCourseAccessExpiry(new Date(), getPaymentDuration(paymentRecord)),
+      expiresAt: getCourseAccessExpiry(new Date()),
       razorpayOrderId: paymentRecord.orderId,
       razorpayPaymentId: captured.id,
       course: paymentRecord.get('course') || '',

@@ -979,6 +979,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   const [showModal, setShowModal] = useState({ type: null, open: false });
   const [uploading, setUploading] = useState(false);
   const [popularContent, setPopularContent] = useState([]);
+  const [latestUploadedPdfs, setLatestUploadedPdfs] = useState([]);
   const [recentActivities, setRecentActivities] = useState([]);
   const [revenueStats, setRevenueStats] = useState({
     monthlyRevenue: 0,
@@ -998,6 +999,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     { day: "Sat", views: 0, downloads: 0, revenue: 0 },
     { day: "Sun", views: 0, downloads: 0, revenue: 0 }
   ]);
+  const [studentPurchaseSummary, setStudentPurchaseSummary] = useState([]);
+  const [selectedPurchaseStudent, setSelectedPurchaseStudent] = useState(null);
+  const [monthlyRevenue, setMonthlyRevenue] = useState([]);
+  const [selectedRevenueMonth, setSelectedRevenueMonth] = useState(null);
 
   const [coursePrices, setCoursePrices] = useState({
     "B.Pharm": { price: 99, discount: 0 },
@@ -1362,7 +1367,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         activityRes,
         revenueRes,
         weeklyRes,
-        pricesRes
+        pricesRes,
+        studentPurchasesRes,
+        monthlyRevenueRes,
+        latestPdfsRes
       ] = await Promise.allSettled([
         axios.get(`${API_URL}/stats`, { headers }),
         axios.get(`${API_URL}/notes`, { headers }),
@@ -1373,7 +1381,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         axios.get(`${API_URL}/recent-activity`, { headers }),
         axios.get(`${API_URL}/revenue-stats`, { headers }),
         axios.get(`${API_URL}/weekly-performance`, { headers }),
-        axios.get(`${API_URL}/course-prices`, { headers })
+        axios.get(`${API_URL}/course-prices`, { headers }),
+        axios.get(`${API_URL}/student-purchase-summary`, { headers }),
+        axios.get(`${API_URL}/monthly-revenue-history`, { headers }),
+        axios.get(`${API_URL}/latest-uploaded-pdfs`, { headers })
       ]);
 
       if (statsRes.status === "fulfilled") {
@@ -1384,7 +1395,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
           totalUsers: Number(data.totalUsers || 0),
           totalPaidPDFs: Number(data.totalPaidPDFs || 0),
           totalPapers: Number(data.totalPapers || 0),
-          totalUploadedPDFs: Number(data.totalUploadedPDFs || 0),
+          totalUploadedPDFs: Number(data.totalUploadedDocuments ?? data.totalUploadedPDFs ?? 0),
           activeSubAdmins: Number(data.activeSubAdmins || 0)
         });
       }
@@ -1485,7 +1496,6 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
             language: item.language || "",
             specialization: item.specialization || "",
             contentKey: item.contentKey || "",
-            durationText: item.durationText || "6 months",
             accessType: item.accessType === "free" ? "free" : "paid",
             price: toSafeNumber(item.price, 0),
             discount: toSafeNumber(item.discount, 0),
@@ -1500,6 +1510,33 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
             });
           }
         }
+      }
+
+      if (monthlyRevenueRes.status === "fulfilled") {
+        const response = monthlyRevenueRes.value?.data;
+        setMonthlyRevenue(Array.isArray(response?.months) ? response.months : []);
+      } else {
+        setMonthlyRevenue([]);
+      }
+
+      if (latestPdfsRes.status === "fulfilled") {
+        const response = latestPdfsRes.value?.data;
+        setLatestUploadedPdfs(
+          (Array.isArray(response?.data) ? response.data : []).slice().sort((a, b) => {
+            const dateA = new Date(a?.createdAt || 0).getTime();
+            const dateB = new Date(b?.createdAt || 0).getTime();
+            return dateB - dateA;
+          })
+        );
+      } else {
+        setLatestUploadedPdfs([]);
+      }
+
+      if (studentPurchasesRes.status === "fulfilled") {
+        const response = studentPurchasesRes.value?.data;
+        setStudentPurchaseSummary(Array.isArray(response?.students) ? response.students : []);
+      } else {
+        setStudentPurchaseSummary([]);
       }
 
     } catch (error) {
@@ -1589,7 +1626,6 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         ),
         contentPrices: contentPrices.map((item) => ({
           ...item,
-          durationText: String(item.durationText || "6 months").trim(),
           contentKey: item.course === "B.Pharm"
   ? makeContentKey(item)
   : item.contentKey,
@@ -2624,145 +2660,188 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 <StatCard title="Total Revenue" value={formatCurrency(revenueStats.totalRevenue)} icon={Wallet} color="from-green-500 to-green-700" />
                 <StatCard title="Active Sub Admins" value={stats.activeSubAdmins} icon={Users} color="from-purple-500 to-purple-700" />
                 <StatCard title="Total Users" value={stats.totalUsers} icon={GraduationCap} color="from-blue-500 to-blue-700" />
-                <StatCard title="Total Uploaded PDFs" value={stats.totalUploadedPDFs} icon={FileText} color="from-orange-500 to-orange-700" />
+                <StatCard title="Total Uploaded Documents" value={stats.totalUploadedPDFs} icon={FileText} color="from-orange-500 to-orange-700" />
                 <StatCard title="Today's Revenue" value={formatCurrency(revenueStats.todayRevenue)} icon={IndianRupee} color="from-emerald-500 to-teal-700" />
               </div>
 
-              <div className="grid lg:grid-cols-2 gap-6 mb-8">
-                <div className="bg-white rounded-2xl p-6 shadow-lg border border-gray-100">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-green-100 rounded-xl"><Wallet size={24} className="text-green-600" /></div>
-                      <div>
-                        <p className="text-gray-500 text-sm font-medium">Total Revenue</p>
-                        <p className="text-3xl font-bold text-gray-800">{formatCurrency(revenueStats.monthlyRevenue)}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5 mb-8">
+                {monthlyRevenue.map((month, index) => {
+                  const themes = [
+                    { icon: "from-emerald-500 to-teal-600", soft: "bg-emerald-50", text: "text-emerald-700", ring: "hover:border-emerald-200" },
+                    { icon: "from-blue-500 to-indigo-600", soft: "bg-blue-50", text: "text-blue-700", ring: "hover:border-blue-200" },
+                    { icon: "from-violet-500 to-purple-600", soft: "bg-violet-50", text: "text-violet-700", ring: "hover:border-violet-200" },
+                    { icon: "from-orange-500 to-rose-500", soft: "bg-orange-50", text: "text-orange-700", ring: "hover:border-orange-200" }
+                  ];
+                  const theme = themes[index % themes.length];
+                  return (
+                    <button key={month.key} type="button" onClick={() => setSelectedRevenueMonth(month)} className={`group relative overflow-hidden text-left bg-white rounded-2xl p-5 shadow-md border border-gray-100 ${theme.ring} hover:shadow-xl hover:-translate-y-1 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-300`}>
+                      <div className="absolute -right-7 -top-8 w-28 h-28 rounded-full bg-gray-50 group-hover:scale-125 transition-transform duration-300" />
+                      <div className="relative flex items-center justify-between gap-3">
+                        <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${theme.icon} flex items-center justify-center shadow-lg`}><Wallet size={23} className="text-white" /></div>
+                        <span className={`px-3 py-1 rounded-full text-xs font-bold ${theme.soft} ${theme.text}`}>{month.transactionCount} payments</span>
                       </div>
-                    </div>
-                    <div className={`px-3 py-1 rounded-full text-sm font-semibold ${revenueStats.revenueGrowth >= 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                      {revenueStats.revenueGrowth >= 0 ? '↑' : '↓'} {Math.abs(revenueStats.revenueGrowth)}%
-                    </div>
-                  </div>
-                  <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full bg-gradient-to-r from-green-400 to-emerald-500" style={{ width: `${Math.min((revenueStats.monthlyRevenue / 100000) * 100, 100)}%` }}></div>
-                  </div>
-                  <p className="text-gray-400 text-sm mt-2">vs last month • Real-time analytics</p>
-                </div>
+                      <p className="relative mt-5 text-sm font-semibold text-gray-500">{month.label}</p>
+                      <p className="relative mt-1 text-3xl font-extrabold tracking-tight text-gray-900">{formatCurrency(month.totalRevenue)}</p>
+                      <div className="relative mt-4 flex items-center justify-between border-t border-gray-100 pt-3"><span className="text-xs text-gray-400">Successful payments</span><span className={`text-xs font-bold ${theme.text}`}>View history →</span></div>
+                    </button>
+                  );
+                })}
+              </div>
 
-                <div className="bg-white rounded-2xl p-6 shadow-lg border border-gray-100">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-blue-100 rounded-xl"><Download size={24} className="text-blue-600" /></div>
-                      <div>
-                        <p className="text-gray-500 text-sm font-medium">Total Downloads</p>
-                        <p className="text-3xl font-bold text-gray-800">{Number(revenueStats.totalDownloads || getTotalDownloadsFromData() || 0).toLocaleString()}</p>
-                      </div>
-                    </div>
-                    <div className={`px-3 py-1 rounded-full text-sm font-semibold ${revenueStats.downloadGrowth >= 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                      {revenueStats.downloadGrowth >= 0 ? '↑' : '↓'} {Math.abs(revenueStats.downloadGrowth)}%
-                    </div>
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-lg border border-gray-100 mb-8">
+                <div className="flex items-center justify-between gap-3 mb-5">
+                  <div>
+                    <h3 className="text-xl font-bold text-gray-800">Student Purchase Summary</h3>
+                    <p className="text-sm text-gray-500 mt-1">Each student appears once • Successful payments only</p>
                   </div>
-                  <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full bg-gradient-to-r from-blue-400 to-indigo-500" style={{ width: `${Math.min((Number(revenueStats.totalDownloads || getTotalDownloadsFromData() || 0) / 5000) * 100, 100)}%` }}></div>
-                  </div>
-                  <p className="text-gray-400 text-sm mt-2">All content types combined</p>
+                  <button type="button" onClick={fetchAllData} className="p-2 rounded-xl hover:bg-gray-100 text-gray-500" title="Refresh purchases"><RefreshCw size={18} /></button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[650px] text-left">
+                    <thead><tr className="border-b border-gray-100 text-xs uppercase tracking-wide text-gray-500">
+                      <th className="py-3 px-3 font-semibold">Student Name</th>
+                      <th className="py-3 px-3 font-semibold">Purchased Courses</th>
+                      <th className="py-3 px-3 font-semibold">Total Payment</th>
+                    </tr></thead>
+                    <tbody>
+                      {studentPurchaseSummary.length ? studentPurchaseSummary.map((student) => (
+                        <tr key={student.userId} className="border-b border-gray-50 hover:bg-blue-50/40">
+                          <td className="py-4 px-3"><button type="button" onClick={() => setSelectedPurchaseStudent(student)} className="font-semibold text-blue-700 hover:text-blue-900 hover:underline text-left">{student.name || 'Unnamed Student'}</button><p className="text-xs text-gray-400 mt-1">{student.email || student.mobile || ''}</p></td>
+                          <td className="py-4 px-3"><div className="flex flex-wrap gap-1.5">{(student.courses || []).map((course, index) => <span key={`${course}-${index}`} className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-medium">{course}</span>)}</div></td>
+                          <td className="py-4 px-3"><span className="font-semibold text-gray-800">{(student.paymentAmounts || []).map((amount) => formatCurrency(amount)).join(' + ')} = {formatCurrency(student.totalPaid)}</span></td>
+                        </tr>
+                      )) : <tr><td colSpan="3" className="py-10 text-center text-gray-400">No successful student purchases found</td></tr>}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
-              <div className="grid lg:grid-cols-2 gap-6 mb-8">
-                <EnhancedCard title="Weekly Performance" icon={BarChart3} color="from-blue-500 to-cyan-700">
-                  <div className="mt-2">
-                    <div className="flex items-end justify-between h-48 gap-2">
-                      {weeklyData.length > 0 ? (
-                        weeklyData.map((day, index) => {
-                          const maxViews = Math.max(...weeklyData.map(d => d.views || d.totalViews || 0), 1);
-                          const height = Math.min(((day.views || day.totalViews || 0) / maxViews) * 100, 100);
-                          return (
-                            <div key={index} className="flex-1 flex flex-col items-center gap-1 group">
-                              <div className="relative w-full">
-                                <div className="bg-gradient-to-t from-blue-500 to-blue-400 rounded-t-lg transition-all duration-500 group-hover:from-blue-600 group-hover:to-blue-500" style={{ height: `${height}px`, minHeight: '4px' }}>
-                                  <div className="absolute -top-7 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white text-[10px] px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                                    {day.views || 0} views
-                                  </div>
-                                </div>
-                              </div>
-                              <span className="text-[10px] text-gray-500 font-medium">{day.day}</span>
+              <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-lg border border-gray-100 mb-8">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                  <div>
+                    <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                      <FileText size={22} className="text-orange-500" />
+                      Last 50 Uploaded Documents
+                    </h3>
+                    <p className="text-sm text-gray-500 mt-1">
+                      Latest uploads first • Showing {latestUploadedPdfs.length} available document{latestUploadedPdfs.length === 1 ? "" : "s"} (Branch uploads + all Interview Material files)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={fetchAllData}
+                    className="p-2 rounded-xl hover:bg-gray-100 text-gray-500"
+                    title="Refresh uploaded PDFs"
+                  >
+                    <RefreshCw size={18} />
+                  </button>
+                </div>
+
+                {latestUploadedPdfs.length > 0 ? (
+                  <div className="space-y-3">
+                    {latestUploadedPdfs.map((pdf, index) => (
+                      <div
+                        key={`${pdf.collection || "pdf"}-${pdf._id}`}
+                        className="relative rounded-2xl border border-gray-100 bg-gradient-to-r from-white to-slate-50 p-4 sm:p-5 hover:border-orange-200 hover:shadow-md transition-all"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center flex-shrink-0">
+                              <FileText size={20} />
                             </div>
-                          );
-                        })
-                      ) : (
-                        <div className="w-full text-center text-gray-500 py-8">No data available</div>
-                      )}
-                    </div>
-                    <div className="mt-4 grid grid-cols-3 gap-4 pt-3 border-t">
-                      <div className="text-center">
-                        <p className="text-xl font-bold text-gray-800">{weeklyData.reduce((sum, d) => sum + (d.views || 0), 0).toLocaleString()}</p>
-                        <p className="text-[10px] text-gray-400">Total Views</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xl font-bold text-gray-800">{weeklyData.reduce((sum, d) => sum + (d.downloads || 0), 0).toLocaleString()}</p>
-                        <p className="text-[10px] text-gray-400">Downloads</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="text-xl font-bold text-gray-800">₹{weeklyData.reduce((sum, d) => sum + (d.revenue || 0), 0).toLocaleString()}</p>
-                        <p className="text-[10px] text-gray-400">Revenue</p>
-                      </div>
-                    </div>
-                  </div>
-                </EnhancedCard>
-
-                <EnhancedCard title="Recent Activity" icon={Activity} color="from-green-500 to-teal-700">
-                  <div className="mt-2 space-y-2 max-h-64 overflow-y-auto">
-                    {recentActivities.length > 0 ? (
-                      recentActivities.slice(0, 10).map((activity, idx) => (
-                        <div key={idx} className="flex items-start gap-3 p-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition-all duration-300">
-                          <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center flex-shrink-0">
-                            <FileText size={14} className="text-green-600" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="font-medium text-gray-800 text-sm truncate">{activity.message}</p>
-                            <p className="text-xs text-gray-400 flex items-center gap-1">
-                              <Clock size={10} /> {formatDate(activity.time)}
-                            </p>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className="font-bold text-gray-800 break-words">
+                                  {pdf.fileName || pdf.title || "Untitled File"}
+                                </h4>
+                                <span className="text-[10px] font-bold uppercase tracking-wide rounded-full bg-orange-50 text-orange-700 px-2 py-1">
+                                  {pdf.collection || "PDF"}
+                                </span>
+                              </div>
+                              <p className="text-xs text-gray-500 mt-1 break-words">
+                                {[
+                                  pdf.course || pdf.branch,
+                                  pdf.category,
+                                  pdf.semester ? `Semester ${pdf.semester}` : "",
+                                  pdf.year,
+                                  pdf.language,
+                                  pdf.mpharmBranch,
+                                  pdf.subject ? `Subject: ${pdf.subject}` : "",
+                                  pdf.unit ? `Unit ${pdf.unit}` : ""
+                                ].filter(Boolean).join(" • ") || "Course details not recorded"}
+                              </p>
+                              {pdf.description && (
+                                <p className="text-xs text-gray-400 mt-2 line-clamp-2">{pdf.description}</p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-3 text-xs text-gray-400">
+                                {pdf.fileSize && <span>{pdf.fileSize}</span>}
+                                {pdf.fileName && pdf.fileName.includes(".") && (
+                                  <span>{pdf.fileName.split(".").pop().toUpperCase()} FILE</span>
+                                )}
+                                <span>{pdf.createdAt ? new Date(pdf.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Upload date not recorded"}</span>
+                              </div>
+                            </div>
                           </div>
                         </div>
-                      ))
-                    ) : (
-                      <div className="text-center text-gray-500 py-8">
-                        <Activity size={40} className="mx-auto mb-2 text-gray-300" />
-                        <p className="text-sm">No recent activities</p>
                       </div>
-                    )}
+                    ))}
                   </div>
-                </EnhancedCard>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 py-14 text-center">
+                    <FileText size={42} className="mx-auto mb-3 text-gray-300" />
+                    <p className="font-semibold text-gray-600">No Documents Uploaded Yet</p>
+                    <p className="text-sm text-gray-400 mt-1">Uploaded PDF details will appear here.</p>
+                  </div>
+                )}
               </div>
-
-              <EnhancedCard title="Popular Content" icon={Star} color="from-yellow-500 to-amber-700">
-                <div className="mt-2 space-y-2">
-                  {popularContent.length > 0 ? (
-                    popularContent.slice(0, 5).map((item, index) => (
-                      <div key={item._id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl hover:bg-yellow-50 transition-all duration-300">
-                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-white font-bold text-sm flex-shrink-0 ${index === 0 ? 'bg-yellow-500' : index === 1 ? 'bg-gray-400' : 'bg-amber-500'}`}>
-                          {index + 1}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-semibold text-gray-800 text-sm truncate">{item.title}</p>
-                          <p className="text-xs text-gray-500">{item.course} • {item.views || 0} views</p>
-                        </div>
-                        <Eye size={14} className="text-gray-400 flex-shrink-0" />
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-center text-gray-500 py-8">
-                      <Star size={40} className="mx-auto mb-2 text-gray-300" />
-                      <p className="text-sm">No popular content yet</p>
-                    </div>
-                  )}
-                </div>
-              </EnhancedCard>
             </div>
           );
         })()}
       </div>
+
+      {selectedRevenueMonth && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5">
+          <button type="button" aria-label="Close monthly payment history" className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm" onClick={() => setSelectedRevenueMonth(null)} />
+          <div className="relative w-full max-w-6xl max-h-[92vh] overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 p-5 sm:p-6 bg-gradient-to-r from-slate-50 to-white">
+              <div><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Monthly payment report</p><h3 className="mt-1 text-2xl font-extrabold text-gray-900">{selectedRevenueMonth.label}</h3><p className="mt-1 text-sm text-gray-500">{selectedRevenueMonth.transactionCount} successful transactions</p></div>
+              <button type="button" onClick={() => setSelectedRevenueMonth(null)} className="p-2 rounded-xl hover:bg-gray-100 text-gray-500"><X size={21} /></button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-5 sm:p-6 pb-2">
+              <div className="rounded-2xl bg-emerald-50 p-4"><p className="text-xs font-semibold text-emerald-700">TOTAL REVENUE</p><p className="mt-1 text-2xl font-extrabold text-emerald-800">{formatCurrency(selectedRevenueMonth.totalRevenue)}</p></div>
+              <div className="rounded-2xl bg-indigo-50 p-4"><p className="text-xs font-semibold text-indigo-700">SUCCESSFUL PAYMENTS</p><p className="mt-1 text-2xl font-extrabold text-indigo-800">{selectedRevenueMonth.transactionCount}</p></div>
+            </div>
+            <div className="max-h-[58vh] overflow-auto p-5 sm:p-6 pt-3">
+              {selectedRevenueMonth.payments?.length ? (
+                <div className="overflow-x-auto rounded-2xl border border-gray-100"><table className="w-full min-w-[900px] text-left"><thead className="sticky top-0 bg-gray-50"><tr className="text-xs uppercase tracking-wide text-gray-500"><th className="p-3">Student</th><th className="p-3">Course / Purchase</th><th className="p-3">Amount</th><th className="p-3">Payment ID</th><th className="p-3">Order ID</th><th className="p-3">Date &amp; Time</th></tr></thead><tbody>{selectedRevenueMonth.payments.map((payment) => <tr key={payment.paymentRecordId} className="border-t border-gray-100 align-top"><td className="p-3"><p className="font-semibold text-gray-800">{payment.studentName}</p><p className="text-xs text-gray-500">{payment.email || payment.mobile || "Contact not available"}</p>{payment.email && payment.mobile && <p className="text-xs text-gray-500">{payment.mobile}</p>}</td><td className="p-3"><p className="font-medium text-gray-800">{payment.productTitle || payment.productType || "Purchase"}</p><p className="mt-1 text-xs text-indigo-700">{[payment.course, payment.category, payment.semester ? `Semester ${payment.semester}` : "", payment.year ? `Year ${payment.year}` : "", payment.language, payment.specialization].filter(Boolean).join(" • ") || "Details not recorded"}</p></td><td className="p-3 font-bold text-gray-900">{formatCurrency(payment.amount)}</td><td className="p-3 text-xs text-gray-500 break-all">{payment.paymentId || "—"}</td><td className="p-3 text-xs text-gray-500 break-all">{payment.orderId || "—"}</td><td className="p-3 text-xs text-gray-600 whitespace-nowrap">{payment.paidAt ? new Date(payment.paidAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td></tr>)}</tbody></table></div>
+              ) : <div className="py-14 text-center text-gray-400">No successful payments found for this month.</div>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedPurchaseStudent && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-5">
+          <button type="button" aria-label="Close student purchase details" className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={() => setSelectedPurchaseStudent(null)} />
+          <div className="relative w-full max-w-4xl max-h-[90vh] overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-gray-100 p-5 sm:p-6">
+              <div><h3 className="text-xl sm:text-2xl font-bold text-gray-800">{selectedPurchaseStudent.name || 'Student Details'}</h3><p className="text-sm text-gray-500 mt-1">{selectedPurchaseStudent.email || 'No email'} {selectedPurchaseStudent.mobile ? ` • ${selectedPurchaseStudent.mobile}` : ''}</p></div>
+              <button type="button" onClick={() => setSelectedPurchaseStudent(null)} className="p-2 rounded-xl hover:bg-gray-100"><X size={20} /></button>
+            </div>
+            <div className="p-5 sm:p-6 overflow-y-auto max-h-[calc(90vh-150px)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-5"><p className="text-sm text-gray-500">{selectedPurchaseStudent.purchases?.length || 0} successful purchase(s)</p><p className="text-lg font-bold text-emerald-700">{(selectedPurchaseStudent.paymentAmounts || []).map((amount) => formatCurrency(amount)).join(' + ')} = {formatCurrency(selectedPurchaseStudent.totalPaid)}</p></div>
+              <div className="space-y-3">
+                {(selectedPurchaseStudent.purchases || []).map((purchase, index) => (
+                  <div key={purchase.paymentRecordId || purchase.paymentId || index} className="rounded-2xl border border-gray-100 p-4 bg-gray-50/70">
+                    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold text-gray-800">{purchase.productTitle || purchase.productType || 'Course purchase'}</p><p className="text-sm text-indigo-700 mt-1">{[purchase.course, purchase.category, purchase.semester ? `Semester ${purchase.semester}` : '', purchase.year ? `Year ${purchase.year}` : '', purchase.language, purchase.specialization].filter(Boolean).join(' • ') || 'Course details not recorded'}</p></div><p className="font-bold text-gray-900">{formatCurrency(purchase.amount)}</p></div>
+                    <div className="grid sm:grid-cols-2 gap-2 mt-3 text-xs text-gray-500"><p>Status: <span className="font-semibold text-green-700">{purchase.status}</span></p><p>Date: {purchase.purchasedAt ? new Date(purchase.purchasedAt).toLocaleString('en-IN') : '—'}</p><p className="break-all">Razorpay Payment ID: {purchase.paymentId || '—'}</p><p className="break-all">Order ID: {purchase.orderId || '—'}</p></div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ============================================================ */}
       {/* ✅ PREMIUM LIGHT THEME — MANAGE PRICE MODAL                  */}
@@ -2878,11 +2957,6 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                                             <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 pb-2"><input type="checkbox" checked={rule?.isActive !== false} onChange={(e) => updatePricingIdentity(identity, "isActive", e.target.checked)} /> Active</label>
                                           </div>
                                         </div>
-                                      </div>
-                                      <div className="mt-3 pt-3 border-t border-slate-100">
-                                        <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Set Time Duration</label>
-                                        <input type="text" value={rule?.durationText || "6 months"} onChange={(e) => updatePricingIdentity(identity, "durationText", e.target.value)} placeholder="5 days 4 months 5 years" className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm" />
-                                        <p className="text-[10px] text-slate-400 mt-1">Example: 5 days, 6 months, 5 years, or 5 days 4 months 5 years. Purchase ke din se expiry count hogi.</p>
                                       </div>
                                     </div>;
                                   });
@@ -3052,6 +3126,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     </div>
   );
 };
+
+
+
 
 
 
