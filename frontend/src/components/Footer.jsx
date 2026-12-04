@@ -24,9 +24,9 @@ const Footer = () => {
   const [showDisclaimer, setShowDisclaimer] = useState(false);
 
   const founders = [
-    "Prof. Anuj Km. Bharti",
-    "Prof. Deepak Saini",
-    "Prof. Chaudhary Himmat Singh"
+    "Offer Quality & Trust ",
+    "Support Every Exam",
+    "Deliver Affordable Education"
   ];
 
   const socialLinks = [
@@ -454,7 +454,7 @@ const Footer = () => {
 
             {/* Column 2: Founders */}
             <div className="text-center md:text-left">
-              <h3 className="text-lg sm:text-xl font-semibold text-gray-800 mb-4 sm:mb-5">Our Founders</h3>
+              <h3 className="text-lg sm:text-xl font-semibold text-gray-800 mb-4 sm:mb-5">Our Goals -</h3>
               <ul className="space-y-2 sm:space-y-2.5">
                 {founders.map((founder, idx) => (
                   <li key={idx}>
