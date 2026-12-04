@@ -42,6 +42,8 @@ const InterviewPrep = () => {
   const [buying, setBuying] = useState(false);
   const [interviewPrice, setInterviewPrice] = useState(null);
   const [priceLoading, setPriceLoading] = useState(true);
+  const [interviewDuration, setInterviewDuration] = useState("");
+  const [showPaymentSummary, setShowPaymentSummary] = useState(false);
 
   /* =========================
      SAFE MOBILE / BROWSER BACK
@@ -139,7 +141,7 @@ const InterviewPrep = () => {
       document.body.appendChild(script);
     });
 
-  const handleBuyInterviewMaterial = async () => {
+  const startInterviewPayment = async () => {
     if (!getUserToken()) {
       toast.error("Interview Material kharidne ke liye pehle login karo.");
       return;
@@ -222,6 +224,22 @@ const InterviewPrep = () => {
       toast.error(err?.response?.data?.message || err.message || "Payment start nahi ho paaya.");
       setBuying(false);
     }
+  };
+
+  const handleBuyInterviewMaterial = () => {
+    if (!getUserToken()) {
+      toast.error("Interview Material kharidne ke liye pehle login karo.");
+      return;
+    }
+    if (priceLoading || !interviewPrice) {
+      toast.error("Price abhi load nahi hui. Please wait and try again.");
+      return;
+    }
+    if (interviewPrice.finalPrice > 0 && !interviewDuration) {
+      toast.error("Interview Material ki admin access duration nahi mili. Payment start nahi ki gayi.");
+      return;
+    }
+    setShowPaymentSummary(true);
   };
 
   const fetchProtectedFile = async (item, mode) => {
@@ -308,6 +326,31 @@ const InterviewPrep = () => {
         });
 
         const data = res?.data?.data || res?.data || {};
+        const durationRecords = Array.isArray(data?.contentDurations)
+          ? data.contentDurations
+          : [];
+        const durationRecord = durationRecords.find((item) =>
+          String(item?.course || "").trim().toLowerCase() === "interview material" &&
+          String(item?.category || "").trim().toLowerCase() === "interview material" &&
+          !String(item?.semester || "").trim() &&
+          !String(item?.year || "").trim() &&
+          !String(item?.language || "").trim() &&
+          !String(item?.specialization || "").trim() &&
+          item?.isActive !== false
+        );
+
+        const durationParts = [
+          [Number(durationRecord?.durationYears || 0), "Year", "Years"],
+          [Number(durationRecord?.durationMonths || 0), "Month", "Months"],
+          [Number(durationRecord?.durationDays || 0), "Day", "Days"],
+          [Number(durationRecord?.durationHours || 0), "Hour", "Hours"],
+          [Number(durationRecord?.durationMinutes || 0), "Minute", "Minutes"],
+        ];
+        const formattedDuration = durationParts
+          .filter(([value]) => Number.isFinite(value) && value > 0)
+          .map(([value, singular, plural]) => `${value} ${value === 1 ? singular : plural}`)
+          .join(" + ");
+
         let match = data?.interviewMaterial || null;
 
         // Backward-compatible fallback for older API response structure.
@@ -339,6 +382,7 @@ const InterviewPrep = () => {
         }
 
         if (!mounted) return;
+        setInterviewDuration(formattedDuration);
 
         if (match && match.isActive !== false && match.active !== false) {
           const rawPrice = Number(
@@ -1001,6 +1045,73 @@ const InterviewPrep = () => {
             <p className="mt-3 text-xs text-slate-400">
               Secure one-time payment · All PDFs unlock after verification
             </p>
+          </div>
+        </div>
+      )}
+
+      {showPaymentSummary && interviewPrice && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl text-left">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-purple-600">Payment Summary</p>
+                <h3 className="mt-1 text-xl font-extrabold text-gray-900">Confirm Purchase</h3>
+                <p className="mt-1 text-sm text-gray-500">Complete Interview Material Access</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPaymentSummary(false)}
+                className="rounded-full px-3 py-1 text-xl text-gray-500 hover:bg-gray-100"
+                aria-label="Close payment summary"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 rounded-xl bg-gray-50 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-gray-600">Original Price</span>
+                <span className={interviewPrice.discount > 0 ? "font-semibold text-gray-500 line-through" : "font-semibold text-gray-800"}>
+                  ₹{interviewPrice.price.toFixed(2)}
+                </span>
+              </div>
+              {interviewPrice.discount > 0 && (
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-gray-600">Discount</span>
+                  <span className="font-semibold text-emerald-600">{interviewPrice.discount}% OFF</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t border-gray-200 pt-3">
+                <span className="font-bold text-gray-800">Final Payable</span>
+                <span className="text-2xl font-extrabold text-purple-700">
+                  {interviewPrice.finalPrice <= 0 ? "FREE" : `₹${interviewPrice.finalPrice.toFixed(2)}`}
+                </span>
+              </div>
+              <p className="text-xs text-gray-500">
+                Access duration: {interviewPrice.finalPrice <= 0 ? "Free access" : interviewDuration + " after successful payment verification."}
+              </p>
+            </div>
+
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowPaymentSummary(false)}
+                className="flex-1 rounded-xl border border-gray-300 px-4 py-3 font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={buying}
+                onClick={() => {
+                  setShowPaymentSummary(false);
+                  startInterviewPayment();
+                }}
+                className="flex-1 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 px-4 py-3 font-bold text-white shadow-lg hover:from-purple-700 hover:to-indigo-700 disabled:opacity-60"
+              >
+                {buying ? "Please wait..." : interviewPrice.finalPrice <= 0 ? "Continue" : "Continue to Pay"}
+              </button>
+            </div>
           </div>
         </div>
       )}

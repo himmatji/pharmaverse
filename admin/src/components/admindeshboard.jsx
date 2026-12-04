@@ -132,6 +132,12 @@ const COURSE_CONFIG = {
     ],
     showLanguage: false,
     showMPharmBranch: false
+  },
+  "Interview Material": {
+    type: "global",
+    options: [{ value: "all", label: "All Materials" }],
+    showLanguage: false,
+    showMPharmBranch: false
   }
 };
 
@@ -2721,7 +2727,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
 
           if (activeTab === "set-time-duration") {
             const config = COURSE_CONFIG[durationCourse];
-            const categories = ["Notes", "Exam Crash Course", "PYQs"];
+            const categories = durationCourse === "Interview Material"
+              ? ["Interview Material"]
+              : ["Notes", "Exam Crash Course", "PYQs"];
             const options = config.options;
             const languages = durationCourse === "D.Pharm" ? [
               { value: "hindi", label: "Hindi" }, { value: "english", label: "English" }
@@ -2750,7 +2758,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 <button type="button" onClick={saveContentDurations} disabled={savingDurations || loadingDurations} className="px-5 py-3 rounded-xl bg-sky-600 text-white font-bold hover:bg-sky-700 disabled:opacity-50">{savingDurations ? "Saving..." : "Save Durations"}</button>
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 mb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div><label className="block text-xs font-bold text-slate-600 mb-2">Course</label><select value={durationCourse} onChange={(e) => { setDurationCourse(e.target.value); setDurationSpecialization("Pharmaceutics"); }} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{Object.keys(COURSE_CONFIG).map((course) => <option key={course} value={course}>{course}</option>)}</select></div>
+                <div><label className="block text-xs font-bold text-slate-600 mb-2">Course</label><select value={durationCourse} onChange={(e) => { const nextCourse = e.target.value; setDurationCourse(nextCourse); setDurationSpecialization("Pharmaceutics"); setDurationCategory(nextCourse === "Interview Material" ? "Interview Material" : "Notes"); }} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{Object.keys(COURSE_CONFIG).map((course) => <option key={course} value={course}>{course}</option>)}</select></div>
                 <div><label className="block text-xs font-bold text-slate-600 mb-2">Content Category</label><select value={durationCategory} onChange={(e) => setDurationCategory(e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{categories.map((category) => <option key={category}>{category}</option>)}</select></div>
                 {durationCourse === "M.Pharm" && <div><label className="block text-xs font-bold text-slate-600 mb-2">Specialization</label><select value={durationSpecialization} onChange={(e) => setDurationSpecialization(e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{MPHARM_BRANCHES.map((branch) => <option key={branch.value} value={branch.value}>{branch.label}</option>)}</select></div>}
               </div>
