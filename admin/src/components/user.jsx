@@ -352,9 +352,14 @@ const UsersComponent = () => {
 
   // ================= STATS =================
   const activeSubAdmins = subAdmins.filter(a => a.isActive).length;
-  const totalCoursesEnrolled = users.reduce((total, user) => {
-    if (user.purchasedCourseCount !== undefined && user.purchasedCourseCount !== null && Number.isFinite(Number(user.purchasedCourseCount))) {
-      return total + Number(user.purchasedCourseCount);
+  // Count each user only once if they have purchased/enrolled in at least one course.
+  const totalEnrolledUsers = users.filter((user) => {
+    if (
+      user.purchasedCourseCount !== undefined &&
+      user.purchasedCourseCount !== null &&
+      Number.isFinite(Number(user.purchasedCourseCount))
+    ) {
+      return Number(user.purchasedCourseCount) > 0;
     }
 
     const purchasedCourseCount = Array.isArray(user.purchasedItems)
@@ -363,8 +368,8 @@ const UsersComponent = () => {
         ).length
       : (Array.isArray(user.enrolledCourses) ? user.enrolledCourses.length : 0);
 
-    return total + purchasedCourseCount;
-  }, 0);
+    return purchasedCourseCount > 0;
+  }).length;
   
 
   // ================= ACCESS DENIED =================
@@ -540,10 +545,10 @@ const UsersComponent = () => {
                 </div>
                 <Flame size={20} className="text-orange-500 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
               </div>
-              <p className="text-gray-500 text-sm font-medium">Total Enrollments</p>
-              <p className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent mt-1">{totalCoursesEnrolled}</p>
+              <p className="text-gray-500 text-sm font-medium">Total Enrolled Users</p>
+              <p className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent mt-1">{totalEnrolledUsers}</p>
               <div className="mt-3 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full animate-slideIn" style={{ width: `${Math.min((totalCoursesEnrolled / 500) * 100, 100)}%` }}></div>
+                <div className="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full animate-slideIn" style={{ width: `${Math.min((totalEnrolledUsers / 500) * 100, 100)}%` }}></div>
               </div>
             </div>
           </div>
