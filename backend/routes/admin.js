@@ -5521,6 +5521,23 @@ router.get("/public-price", async (req, res) => {
       "Pharm.D": normalizedPrices.PharmD,
       PhD: normalizedPrices.PhD,
       contentPrices,
+      // Public, read-only duration data is needed to show the exact admin-set
+      // expiry in the student purchase confirmation.
+      contentDurations: Array.isArray(coursePrices?.contentDurations)
+        ? coursePrices.contentDurations.map((item) => ({
+            course: String(item.course || "").trim(),
+            category: String(item.category || "").trim(),
+            semester: item.semester ?? "",
+            year: item.year ?? "",
+            language: String(item.language || "").trim(),
+            specialization: String(item.specialization || "").trim(),
+            durationYears: Number(item.durationYears || 0),
+            durationMonths: Number(item.durationMonths || 0),
+            durationDays: Number(item.durationDays || 0),
+            durationHours: Number(item.durationHours || 0),
+            durationMinutes: Number(item.durationMinutes || 0),
+          }))
+        : [],
       interviewMaterial,
     });
   } catch (error) {

@@ -157,6 +157,7 @@ const BPharm = () => {
   const [unlockedSemesters, setUnlockedSemesters] = useState([]);
   const [accessLoading, setAccessLoading] = useState(false);
   const [semesterPricing, setSemesterPricing] = useState([]);
+  const [semesterDurations, setSemesterDurations] = useState([]);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [purchaseConfirmation, setPurchaseConfirmation] = useState(null);
 
@@ -420,6 +421,7 @@ const BPharm = () => {
     const loadSemesterPricing = async () => {
       if (!["Notes", "Exam Crash Course", "PYQs"].includes(selectedCategory)) {
         setSemesterPricing([]);
+        setSemesterDurations([]);
         return;
       }
       setPricingLoading(true);
@@ -427,6 +429,9 @@ const BPharm = () => {
         const response = await axios.get(`${API_BASE}/api/admin/public-price`);
         const entries = Array.isArray(response.data?.contentPrices)
           ? response.data.contentPrices
+          : [];
+        const durationEntries = Array.isArray(response.data?.contentDurations)
+          ? response.data.contentDurations
           : [];
         const categorySlug = String(selectedCategory).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
         const expectedPrefix = `bpharm:${categorySlug}:semester:`;
@@ -436,10 +441,21 @@ const BPharm = () => {
           String(entry.category || "").trim().toLowerCase() === selectedCategory.toLowerCase() &&
           String(entry.contentKey || "").trim().toLowerCase().startsWith(expectedPrefix)
         );
-        if (!cancelled) setSemesterPricing(matching);
+        const matchingDurations = durationEntries.filter((entry) =>
+          String(entry.course || "").trim().toLowerCase() === "b.pharm" &&
+          String(entry.category || "").trim().toLowerCase() === selectedCategory.toLowerCase() &&
+          String(entry.semester || "").trim() !== ""
+        );
+        if (!cancelled) {
+          setSemesterPricing(matching);
+          setSemesterDurations(matchingDurations);
+        }
       } catch (error) {
         console.error("B.Pharm semester pricing load failed:", error);
-        if (!cancelled) setSemesterPricing([]);
+        if (!cancelled) {
+          setSemesterPricing([]);
+          setSemesterDurations([]);
+        }
       } finally {
         if (!cancelled) setPricingLoading(false);
       }
@@ -451,6 +467,28 @@ const BPharm = () => {
   const getSemesterPricing = (semester) => {
     const contentKey = `bpharm:${String(selectedCategory || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}:semester:${Number(semester)}`;
     return semesterPricing.find((entry) => String(entry.contentKey || "").trim().toLowerCase() === contentKey);
+  };
+
+  const getSemesterDuration = (semester) => {
+    const duration = semesterDurations.find((entry) =>
+      String(entry.course || "").trim().toLowerCase() === "b.pharm" &&
+      String(entry.category || "").trim().toLowerCase() === String(selectedCategory || "").trim().toLowerCase() &&
+      String(entry.semester || "").trim() === String(semester)
+    );
+    if (!duration) return "";
+
+    const parts = [
+      [Number(duration.durationYears || 0), "Year", "Years"],
+      [Number(duration.durationMonths || 0), "Month", "Months"],
+      [Number(duration.durationDays || 0), "Day", "Days"],
+      [Number(duration.durationHours || 0), "Hour", "Hours"],
+      [Number(duration.durationMinutes || 0), "Minute", "Minutes"],
+    ];
+
+    return parts
+      .filter(([value]) => Number.isFinite(value) && value > 0)
+      .map(([value, singular, plural]) => `${value} ${value === 1 ? singular : plural}`)
+      .join(" + ");
   };
 
   // Load exact semester access independently for Notes, Exam Crash Course and PYQs.
@@ -1086,11 +1124,18 @@ const BPharm = () => {
       return;
     }
 
+    const accessDuration = getSemesterDuration(purchaseSemester);
+    if (!accessDuration) {
+      toast.error("Is semester ki admin access duration nahi mili. Payment start nahi ki gayi.");
+      return;
+    }
+
     setPurchaseConfirmation({
       semester: purchaseSemester,
       basePrice,
       discount,
       finalPrice,
+      accessDuration,
       title: `B.Pharm ${selectedCategory} - Semester ${purchaseSemester}`,
     });
   };
@@ -1860,7 +1905,7 @@ const BPharm = () => {
                   ₹{purchaseConfirmation.finalPrice.toFixed(2)}
                 </span>
               </div>
-              <p className="text-xs text-gray-500">Access duration: 6 months after successful payment verification.</p>
+              <p className="text-xs text-gray-500">Access duration: {purchaseConfirmation.accessDuration} after successful payment verification.</p>
             </div>
 
             <div className="mt-5 flex gap-3">
