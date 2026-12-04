@@ -166,8 +166,7 @@ const ContentDurationSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Minutes, hours and days may be fractional (e.g. 1.3 hours).
-    // Months and years should be whole numbers; admin route validates this.
+    // All duration units accept whole or fractional positive values.
     durationYears: { type: Number, default: 0, min: 0 },
     durationMonths: { type: Number, default: 0, min: 0 },
     durationDays: { type: Number, default: 0, min: 0 },
@@ -365,6 +364,8 @@ CoursePriceSchema.pre("save", function () {
       }
     });
   }
+
+  
 });
 
 module.exports = mongoose.model("CoursePrice", CoursePriceSchema);

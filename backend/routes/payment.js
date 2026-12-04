@@ -113,12 +113,17 @@ const getConfiguredCourseAccessExpiry = (purchasedAt, duration = {}) => {
   const hours = Number(duration.hours || 0);
   const minutes = Number(duration.minutes || 0);
   const values = [years, months, days, hours, minutes];
-  if (values.some((value) => !Number.isFinite(value) || value < 0) ||
-      !Number.isInteger(years) || !Number.isInteger(months) || !values.some((value) => value > 0)) {
+  if (values.some((value) => !Number.isFinite(value) || value < 0) || !values.some((value) => value > 0)) {
     throw new Error('Invalid course access duration snapshot');
   }
-  addCalendarMonths(result, years * 12 + months);
-  result.setTime(result.getTime() + days * 86400000 + hours * 3600000 + minutes * 60000);
+  // Whole calendar months retain calendar behavior. Fractional years/months
+  // are converted using the average Gregorian month length (365.2425 / 12 days).
+  const totalMonths = years * 12 + months;
+  const wholeMonths = Math.trunc(totalMonths);
+  const fractionalMonths = totalMonths - wholeMonths;
+  addCalendarMonths(result, wholeMonths);
+  const fractionalMonthMs = fractionalMonths * (365.2425 / 12) * 86400000;
+  result.setTime(result.getTime() + fractionalMonthMs + days * 86400000 + hours * 3600000 + minutes * 60000);
   return result;
 };
 
@@ -422,8 +427,7 @@ router.post('/create-order', authenticateToken, async (req, res) => {
       }
       const durationValues = Object.values(durationParts);
       if (!matchingDuration || durationValues.some((value) => !Number.isFinite(value) || value < 0) ||
-          !durationValues.some((value) => value > 0) ||
-          !Number.isInteger(durationParts.years) || !Number.isInteger(durationParts.months)) {
+          !durationValues.some((value) => value > 0)) {
         return res.status(400).json({
           success: false,
           message: 'Access duration is not configured correctly for this exact content. Please contact the admin.'

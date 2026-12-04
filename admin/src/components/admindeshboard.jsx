@@ -1086,10 +1086,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     const invalid = contentDurations.find((item) => {
       const values = fields.map((field) => Number(item[field] || 0));
       return values.some((value) => !Number.isFinite(value) || value < 0) ||
-        !values.some((value) => value > 0) ||
-        !Number.isInteger(values[0]) || !Number.isInteger(values[1]);
+        !values.some((value) => value > 0);
     });
-    if (invalid) { alert("Duration mein kam se kam ek value positive honi chahiye. Years aur Months whole numbers hone chahiye."); return; }
+    if (invalid) { alert("Duration mein kam se kam ek value positive honi chahiye. Sabhi values zero ya positive decimal ho sakti hain."); return; }
     setSavingDurations(true);
     try {
       const headers = getAuthHeaders();
@@ -3254,6 +3253,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     </div>
   );
 };
+
+
+
+
 
 
 

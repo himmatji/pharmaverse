@@ -23,6 +23,7 @@ const API_BASE = import.meta.env.VITE_API_URL || "https://api.pharmaverse.co.in"
 
 const DoubtSection = () => {
   const [doubts, setDoubts] = useState([]);
+  const [visibleMessageCount, setVisibleMessageCount] = useState(5);
   const [loading, setLoading] = useState(true);
   const [question, setQuestion] = useState("");
   const [posting, setPosting] = useState(false);
@@ -187,6 +188,23 @@ const DoubtSection = () => {
   const toggleReplies = (id) => {
     setExpandedReplies((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  // Count every question and every reply as one chat message.
+  // Show only the first 5 messages initially, then 5 more per click.
+  const totalMessageCount = doubts.reduce(
+    (total, doubt) => total + 1 + (Array.isArray(doubt.replies) ? doubt.replies.length : 0),
+    0
+  );
+
+  let remainingVisibleMessages = visibleMessageCount;
+  const visibleDoubtEntries = [];
+  for (const doubt of doubts) {
+    if (remainingVisibleMessages <= 0) break;
+    const replies = Array.isArray(doubt.replies) ? doubt.replies : [];
+    const visibleReplyCount = Math.min(replies.length, Math.max(0, remainingVisibleMessages - 1));
+    visibleDoubtEntries.push({ doubt, visibleReplyCount });
+    remainingVisibleMessages -= 1 + visibleReplyCount;
+  }
 
   return (
     <section className="relative w-full py-14 sm:py-20 overflow-hidden">
@@ -369,8 +387,8 @@ const DoubtSection = () => {
           </div>
         ) : (
           <div className="space-y-5">
-            {doubts.map((doubt) => {
-              const showReplies = expandedReplies[doubt._id] !== false;
+            {visibleDoubtEntries.map(({ doubt, visibleReplyCount }) => {
+              const showReplies = expandedReplies[doubt._id] === true;
               return (
                 <div
                   key={doubt._id}
@@ -460,7 +478,7 @@ const DoubtSection = () => {
                       doubt.replies &&
                       doubt.replies.length > 0 && (
                         <div className="mt-4 ml-4 sm:ml-14 space-y-3">
-                          {doubt.replies.map((reply) => (
+                          {doubt.replies.slice(0, visibleReplyCount).map((reply) => (
                             <div
                               key={reply._id}
                               className="flex items-start gap-3"
@@ -570,6 +588,19 @@ const DoubtSection = () => {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {!loading && doubts.length > 2 && totalMessageCount > visibleMessageCount && (
+          <div className="flex justify-center mt-8">
+            <button
+              type="button"
+              onClick={() => setVisibleMessageCount((count) => count + 5)}
+              className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-2xl bg-gradient-to-r from-sky-400 via-blue-500 to-purple-500 text-white font-['Inter'] font-bold text-sm shadow-lg shadow-sky-500/25 hover:shadow-xl hover:scale-[1.03] active:scale-[0.98] transition-all duration-300"
+            >
+              View More ({Math.min(5, totalMessageCount - visibleMessageCount)} more)
+              <ChevronDown size={16} />
+            </button>
           </div>
         )}
 

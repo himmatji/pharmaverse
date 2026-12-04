@@ -4319,8 +4319,8 @@ const adminCanManageContentPrice = (admin, contentPrice) => {
 // =========================================================
 const normalizeContentDurations = (input) => {
   if (!Array.isArray(input)) return { error: "contentDurations must be an array" };
-  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD"];
-  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs"];
+  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD", "Interview Material"];
+  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs", "Interview Material"];
   const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
   const seen = new Set();
   const value = [];
@@ -4345,9 +4345,8 @@ const normalizeContentDurations = (input) => {
     const numbers = fields.map((field) => parts[field]);
     if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
         numbers.some((number) => !Number.isFinite(number) || number < 0) ||
-        !numbers.some((number) => number > 0) ||
-        !Number.isInteger(parts.durationYears) || !Number.isInteger(parts.durationMonths)) {
-      return { error: "Invalid duration. Set at least one positive value; years and months must be whole numbers." };
+        !numbers.some((number) => number > 0)) {
+      return { error: "Invalid duration. Set at least one positive value; all units may be whole or decimal numbers." };
     }
     if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
         (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||
@@ -5521,23 +5520,6 @@ router.get("/public-price", async (req, res) => {
       "Pharm.D": normalizedPrices.PharmD,
       PhD: normalizedPrices.PhD,
       contentPrices,
-      // Public, read-only duration data is needed to show the exact admin-set
-      // expiry in the student purchase confirmation.
-      contentDurations: Array.isArray(coursePrices?.contentDurations)
-        ? coursePrices.contentDurations.map((item) => ({
-            course: String(item.course || "").trim(),
-            category: String(item.category || "").trim(),
-            semester: item.semester ?? "",
-            year: item.year ?? "",
-            language: String(item.language || "").trim(),
-            specialization: String(item.specialization || "").trim(),
-            durationYears: Number(item.durationYears || 0),
-            durationMonths: Number(item.durationMonths || 0),
-            durationDays: Number(item.durationDays || 0),
-            durationHours: Number(item.durationHours || 0),
-            durationMinutes: Number(item.durationMinutes || 0),
-          }))
-        : [],
       interviewMaterial,
     });
   } catch (error) {
@@ -6285,6 +6267,24 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
     return res.status(500).json({ success: false, message: "Unable to load monthly revenue history" });
   }
 });
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /* =========================================================
    FINAL EXPORT
