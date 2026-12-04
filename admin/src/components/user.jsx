@@ -14,6 +14,7 @@ import {
   Calendar,
   Clock,
   Mail,
+  Phone,
   BookOpen,
   Sparkles,
   Crown,
@@ -346,7 +347,8 @@ const UsersComponent = () => {
 
   const filteredUsers = users.filter(user =>
     user.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    user.email?.toLowerCase().includes(searchTerm.toLowerCase())
+    user.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    String(user.mobile || user.phone || "").toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   // ================= STATS =================
@@ -836,9 +838,15 @@ const UsersComponent = () => {
                           <h3 className="font-bold text-gray-800 text-xl">{user.name}</h3>
                           <div className="flex items-center gap-2 mt-1.5">
                             <div className="p-1 bg-gray-100 rounded-lg">
-                              <Mail size={12} className="text-gray-400" />
+                              {user.email ? (
+                                <Mail size={12} className="text-gray-400" />
+                              ) : (
+                                <Phone size={12} className="text-gray-400" />
+                              )}
                             </div>
-                            <span className="text-sm text-gray-500">{user.email}</span>
+                            <span className="text-sm text-gray-500">
+                              {user.email || user.mobile || user.phone || "Contact not available"}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -882,7 +890,21 @@ const UsersComponent = () => {
                           <BookOpen size={14} className="text-purple-500" />
                         </div>
                         <span className="text-sm font-medium text-gray-700">
-                          Enrolled: {user.enrolledCourses?.length || 0} {user.enrolledCourses?.length === 1 ? 'course' : 'courses'}
+                          Enrolled: {Number.isFinite(Number(user.purchasedCourseCount))
+                            ? Number(user.purchasedCourseCount)
+                            : (Array.isArray(user.purchasedItems)
+                              ? user.purchasedItems.filter((item) =>
+                                  String(item?.productType || "").toLowerCase() === "course-content"
+                                ).length
+                              : (user.enrolledCourses?.length || 0))} {(
+                                Number.isFinite(Number(user.purchasedCourseCount))
+                                  ? Number(user.purchasedCourseCount)
+                                  : (Array.isArray(user.purchasedItems)
+                                    ? user.purchasedItems.filter((item) =>
+                                        String(item?.productType || "").toLowerCase() === "course-content"
+                                      ).length
+                                    : (user.enrolledCourses?.length || 0))
+                              ) === 1 ? 'course' : 'courses'}
                         </span>
                       </div>
                     </div>

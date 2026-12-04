@@ -3945,9 +3945,23 @@ router.get(
             createdAt: -1
           });
 
+      const usersWithPurchaseCounts = users.map((user) => {
+        const userData = user.toObject();
+        const purchasedItems = Array.isArray(userData.purchasedItems)
+          ? userData.purchasedItems
+          : [];
+
+        // Each distinct course-content purchase represents one purchased subject/course.
+        userData.purchasedCourseCount = purchasedItems.filter((item) =>
+          String(item?.productType || "").toLowerCase() === "course-content"
+        ).length;
+
+        return userData;
+      });
+
       return res.json({
         success: true,
-        data: users
+        data: usersWithPurchaseCounts
       });
 
     } catch (error) {
