@@ -15,23 +15,6 @@ const FreeMaterial = require("../models/FreeMaterial");
 const Notice = require("../models/Notice");
 const Payment = require("../models/Payment");
 const CoursePrice = require("../models/CoursePrice");
-// Backward-compatible schema extension for independently managed access durations.
-if (!CoursePrice.schema.path("contentDurations")) {
-  CoursePrice.schema.add({
-    contentDurations: [{
-      course: { type: String, required: true },
-      category: { type: String, required: true },
-      semester: { type: String, default: "" },
-      year: { type: String, default: "" },
-      language: { type: String, default: "" },
-      specialization: { type: String, default: "" },
-      durationValue: { type: Number, required: true, min: 0.001 },
-      durationUnit: { type: String, enum: ["minutes", "hours", "days", "months", "years"], required: true },
-      updatedAt: { type: Date, default: Date.now },
-      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }
-    }]
-  });
-}
 const InterviewMaterial = require("../models/InterviewMaterial");
 const PushSubscription = require("../models/PushSubscription");
 const webpush = require("web-push");
@@ -4322,8 +4305,10 @@ const normalizeContentDurations = (input) => {
   const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD", "Interview Material"];
   const allowedCategories = ["Notes", "Exam Crash Course", "PYQs", "Interview Material"];
   const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
+  const legacyUnits = { years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" };
   const seen = new Set();
   const value = [];
+
   for (const raw of input) {
     const item = raw || {};
     const course = String(item.course || "").trim();
@@ -4333,29 +4318,38 @@ const normalizeContentDurations = (input) => {
     const language = String(item.language || "").trim().toLowerCase();
     const specialization = String(item.specialization || "").trim();
     const parts = {};
-    fields.forEach((field) => { parts[field] = Number(item[field] ?? 0); });
+    fields.forEach((field) => {
+      const rawValue = item[field];
+      parts[field] = rawValue === "" || rawValue === null || rawValue === undefined ? 0 : Number(rawValue);
+    });
 
-    // Backward compatibility for clients still sending a single value/unit.
+    // Migrate older one-value records without discarding their configured duration.
     if (fields.every((field) => parts[field] === 0) && item.durationValue !== undefined) {
-      const legacyUnit = String(item.durationUnit || "").trim().toLowerCase();
-      const legacyField = ({ years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" })[legacyUnit];
+      const legacyField = legacyUnits[String(item.durationUnit || "").trim().toLowerCase()];
       if (legacyField) parts[legacyField] = Number(item.durationValue);
     }
 
     const numbers = fields.map((field) => parts[field]);
     if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
         numbers.some((number) => !Number.isFinite(number) || number < 0) ||
-        !numbers.some((number) => number > 0)) {
-      return { error: "Invalid duration. Set at least one positive value; all units may be whole or decimal numbers." };
+        numbers.every((number) => number === 0)) {
+      return { error: "Invalid duration. At least one of Years, Months, Days, Hours or Minutes must be greater than zero; other fields may be zero or decimal values." };
     }
-    if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
+
+    if (course === "Interview Material") {
+      if (category !== "Interview Material" || semester || year || language || specialization) {
+        return { error: "Interview Material duration must use the global All Materials identity." };
+      }
+    } else if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
         (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||
         (course === "D.Pharm" && !["hindi", "english"].includes(language)) ||
         (course !== "D.Pharm" && language) ||
         (course === "M.Pharm" && !specialization) ||
-        (course !== "M.Pharm" && specialization)) {
+        (course !== "M.Pharm" && specialization) ||
+        (course !== "D.Pharm" && course !== "M.Pharm" && !["B.Pharm", "M.Pharm", "PhD", "D.Pharm", "Pharm.D"].includes(course))) {
       return { error: `Invalid semester/year/language/specialization identity for ${course}` };
     }
+
     const key = [course, category, semester, year, language, specialization].join("::");
     if (seen.has(key)) return { error: "Duplicate duration identity found" };
     seen.add(key);
@@ -5520,6 +5514,23 @@ router.get("/public-price", async (req, res) => {
       "Pharm.D": normalizedPrices.PharmD,
       PhD: normalizedPrices.PhD,
       contentPrices,
+      // Public, read-only duration data is needed to show the exact admin-set
+      // expiry in the student purchase confirmation.
+      contentDurations: Array.isArray(coursePrices?.contentDurations)
+        ? coursePrices.contentDurations.map((item) => ({
+            course: String(item.course || "").trim(),
+            category: String(item.category || "").trim(),
+            semester: item.semester ?? "",
+            year: item.year ?? "",
+            language: String(item.language || "").trim(),
+            specialization: String(item.specialization || "").trim(),
+            durationYears: Number(item.durationYears || 0),
+            durationMonths: Number(item.durationMonths || 0),
+            durationDays: Number(item.durationDays || 0),
+            durationHours: Number(item.durationHours || 0),
+            durationMinutes: Number(item.durationMinutes || 0),
+          }))
+        : [],
       interviewMaterial,
     });
   } catch (error) {
@@ -6267,21 +6278,6 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
     return res.status(500).json({ success: false, message: "Unable to load monthly revenue history" });
   }
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 

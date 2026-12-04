@@ -132,55 +132,31 @@ const ContentDurationSchema = new mongoose.Schema(
     course: {
       type: String,
       required: true,
-      enum: ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PharmaD", "PhD"],
+      enum: ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PharmaD", "PhD", "Interview Material"],
       trim: true,
     },
 
-    category: {
-      type: String,
-      required: true,
-      trim: true,
-    },
+    category: { type: String, required: true, trim: true },
+    semester: { type: String, default: "", trim: true },
+    year: { type: String, default: "", trim: true },
+    language: { type: String, default: "", trim: true },
+    specialization: { type: String, default: "", trim: true },
 
-    semester: {
-      type: String,
-      default: "",
-      trim: true,
-    },
-
-    year: {
-      type: String,
-      default: "",
-      trim: true,
-    },
-
-    language: {
-      type: String,
-      default: "",
-      trim: true,
-    },
-
-    specialization: {
-      type: String,
-      default: "",
-      trim: true,
-    },
-
-    // All duration units accept whole or fractional positive values.
+    // Five independent duration components. Any subset may be positive;
+    // each individual component may also be zero or fractional.
     durationYears: { type: Number, default: 0, min: 0 },
     durationMonths: { type: Number, default: 0, min: 0 },
     durationDays: { type: Number, default: 0, min: 0 },
     durationHours: { type: Number, default: 0, min: 0 },
     durationMinutes: { type: Number, default: 0, min: 0 },
 
-    // Legacy single-unit fields retained so old saved records remain readable.
-    durationValue: { type: Number, default: undefined, min: 0.001 },
+    // Legacy single-unit fields retained so old documents remain readable.
+    durationValue: { type: Number, default: undefined, min: 0 },
     durationUnit: {
       type: String,
       enum: ["minutes", "hours", "days", "months", "years"],
       lowercase: true,
       trim: true,
-      default: undefined,
     },
 
     updatedAt: {
@@ -194,8 +170,29 @@ const ContentDurationSchema = new mongoose.Schema(
       default: null,
     },
   },
-  { _id: true }
+  {
+    _id: true,
+    validateBeforeSave: true,
+  }
 );
+
+ContentDurationSchema.pre("validate", function () {
+  // Migrate a legacy single-unit record before validating/saving its parent document.
+  const legacyMap = { years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" };
+  const currentValues = [this.durationYears, this.durationMonths, this.durationDays, this.durationHours, this.durationMinutes]
+    .map((value) => Number(value ?? 0));
+  if (currentValues.every((value) => value === 0) && Number(this.durationValue) > 0) {
+    const legacyField = legacyMap[String(this.durationUnit || "").toLowerCase()];
+    if (legacyField) this[legacyField] = Number(this.durationValue);
+  }
+  const values = [this.durationYears, this.durationMonths, this.durationDays, this.durationHours, this.durationMinutes]
+    .map((value) => Number(value ?? 0));
+  if (values.some((value) => !Number.isFinite(value) || value < 0)) {
+    this.invalidate("durationYears", "Duration components must be finite and non-negative");
+  } else if (values.every((value) => value === 0)) {
+    this.invalidate("durationYears", "At least one duration component must be greater than zero");
+  }
+});
 
 // Computed value for code that explicitly uses subdocument virtuals.
 // Payment routes still calculate the payable amount independently on the server.
@@ -364,8 +361,6 @@ CoursePriceSchema.pre("save", function () {
       }
     });
   }
-
-  
 });
 
 module.exports = mongoose.model("CoursePrice", CoursePriceSchema);

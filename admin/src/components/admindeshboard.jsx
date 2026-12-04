@@ -132,7 +132,13 @@ const COURSE_CONFIG = {
     ],
     showLanguage: false,
     showMPharmBranch: false
-  },
+  }
+};
+
+// Interview Material has its own one-time price card below; it appears here
+// only in the separate access-duration editor.
+const DURATION_COURSE_CONFIG = {
+  ...COURSE_CONFIG,
   "Interview Material": {
     type: "global",
     options: [{ value: "all", label: "All Materials" }],
@@ -1086,9 +1092,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     const invalid = contentDurations.find((item) => {
       const values = fields.map((field) => Number(item[field] || 0));
       return values.some((value) => !Number.isFinite(value) || value < 0) ||
-        !values.some((value) => value > 0);
+        values.every((value) => value === 0);
     });
-    if (invalid) { alert("Duration mein kam se kam ek value positive honi chahiye. Sabhi values zero ya positive decimal ho sakti hain."); return; }
+    if (invalid) { alert("Har duration mein Years, Months, Days, Hours, Minutes mein se kam se kam ek value zero se badi honi chahiye. Baaki fields zero ho sakti hain; decimal values bhi allowed hain."); return; }
     setSavingDurations(true);
     try {
       const headers = getAuthHeaders();
@@ -2725,7 +2731,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
             activeTab === "manage-prices";
 
           if (activeTab === "set-time-duration") {
-            const config = COURSE_CONFIG[durationCourse];
+            const config = DURATION_COURSE_CONFIG[durationCourse];
             const categories = durationCourse === "Interview Material"
               ? ["Interview Material"]
               : ["Notes", "Exam Crash Course", "PYQs"];
@@ -2757,7 +2763,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 <button type="button" onClick={saveContentDurations} disabled={savingDurations || loadingDurations} className="px-5 py-3 rounded-xl bg-sky-600 text-white font-bold hover:bg-sky-700 disabled:opacity-50">{savingDurations ? "Saving..." : "Save Durations"}</button>
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 mb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div><label className="block text-xs font-bold text-slate-600 mb-2">Course</label><select value={durationCourse} onChange={(e) => { const nextCourse = e.target.value; setDurationCourse(nextCourse); setDurationSpecialization("Pharmaceutics"); setDurationCategory(nextCourse === "Interview Material" ? "Interview Material" : "Notes"); }} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{Object.keys(COURSE_CONFIG).map((course) => <option key={course} value={course}>{course}</option>)}</select></div>
+                <div><label className="block text-xs font-bold text-slate-600 mb-2">Course</label><select value={durationCourse} onChange={(e) => { const nextCourse = e.target.value; setDurationCourse(nextCourse); setDurationSpecialization("Pharmaceutics"); setDurationCategory(nextCourse === "Interview Material" ? "Interview Material" : "Notes"); }} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{Object.keys(DURATION_COURSE_CONFIG).map((course) => <option key={course} value={course}>{course}</option>)}</select></div>
                 <div><label className="block text-xs font-bold text-slate-600 mb-2">Content Category</label><select value={durationCategory} onChange={(e) => setDurationCategory(e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{categories.map((category) => <option key={category}>{category}</option>)}</select></div>
                 {durationCourse === "M.Pharm" && <div><label className="block text-xs font-bold text-slate-600 mb-2">Specialization</label><select value={durationSpecialization} onChange={(e) => setDurationSpecialization(e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white">{MPHARM_BRANCHES.map((branch) => <option key={branch.value} value={branch.value}>{branch.label}</option>)}</select></div>}
               </div>
