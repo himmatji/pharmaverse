@@ -22,7 +22,6 @@ import {
   EyeOff,
   Search,
   TrendingUp,
-  Star,
   Award,
   UserPlus,
   Flame,
@@ -353,8 +352,19 @@ const UsersComponent = () => {
 
   // ================= STATS =================
   const activeSubAdmins = subAdmins.filter(a => a.isActive).length;
- const totalCoursesEnrolled = users.filter(user => user.isPremium).length;
-  const premiumUsers = users.filter(u => u.isPremium).length;
+  const totalCoursesEnrolled = users.reduce((total, user) => {
+    if (user.purchasedCourseCount !== undefined && user.purchasedCourseCount !== null && Number.isFinite(Number(user.purchasedCourseCount))) {
+      return total + Number(user.purchasedCourseCount);
+    }
+
+    const purchasedCourseCount = Array.isArray(user.purchasedItems)
+      ? user.purchasedItems.filter((item) =>
+          String(item?.productType || "").toLowerCase() === "course-content"
+        ).length
+      : (Array.isArray(user.enrolledCourses) ? user.enrolledCourses.length : 0);
+
+    return total + purchasedCourseCount;
+  }, 0);
   
 
   // ================= ACCESS DENIED =================
@@ -449,7 +459,7 @@ const UsersComponent = () => {
         </div>
 
         {/* PREMIUM STATS CARDS - 6 Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-5 mb-10">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-5 mb-10">
           {/* Card 1 - Total Sub-Admins */}
           <div 
             className="group relative overflow-hidden bg-white/90 backdrop-blur-sm rounded-2xl p-5 shadow-xl hover:shadow-2xl transition-all duration-500 hover:-translate-y-2 cursor-pointer border border-white/50"
@@ -534,28 +544,6 @@ const UsersComponent = () => {
               <p className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent mt-1">{totalCoursesEnrolled}</p>
               <div className="mt-3 h-1.5 bg-gray-100 rounded-full overflow-hidden">
                 <div className="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full animate-slideIn" style={{ width: `${Math.min((totalCoursesEnrolled / 500) * 100, 100)}%` }}></div>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 5 - Premium Users */}
-          <div 
-            className="group relative overflow-hidden bg-white/90 backdrop-blur-sm rounded-2xl p-5 shadow-xl hover:shadow-2xl transition-all duration-500 hover:-translate-y-2 cursor-pointer border border-white/50"
-            onMouseEnter={() => setSelectedStats('premium')}
-            onMouseLeave={() => setSelectedStats(null)}
-          >
-            <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-yellow-500 to-orange-500 rounded-bl-full opacity-10 group-hover:opacity-20 transition-opacity"></div>
-            <div className="relative">
-              <div className="flex items-center justify-between mb-3">
-                <div className="w-12 h-12 bg-gradient-to-br from-yellow-500 to-orange-500 rounded-xl flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform duration-500">
-                  <Diamond size={22} className="text-white" />
-                </div>
-                <Star size={20} className="text-yellow-500 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-              </div>
-              <p className="text-gray-500 text-sm font-medium">Premium Users</p>
-              <p className="text-3xl font-bold text-yellow-600 mt-1">{premiumUsers}</p>
-              <div className="mt-3 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-yellow-500 to-orange-500 rounded-full animate-slideIn" style={{ width: `${(premiumUsers / (users.length || 1)) * 100}%` }}></div>
               </div>
             </div>
           </div>
