@@ -157,6 +157,8 @@ const DPharm = () => {
   const [unlockedYears, setUnlockedYears] = useState([]);
   const [yearAccessLoading, setYearAccessLoading] = useState(false);
   const [yearPricing, setYearPricing] = useState([]);
+  const [yearDurations, setYearDurations] = useState([]);
+  const [purchaseConfirmation, setPurchaseConfirmation] = useState(null);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingReadyKey, setPricingReadyKey] = useState("");
   const [pendingNavbarYear, setPendingNavbarYear] = useState(null);
@@ -606,7 +608,7 @@ const DPharm = () => {
         return;
       }
 
-      await handlePremiumPurchase(() => setCurrentStep(4), scope);
+      handlePremiumPurchase(() => setCurrentStep(4), scope);
     } catch (error) {
       console.error("D.Pharm year access check error:", error);
       toast.error(
@@ -870,6 +872,17 @@ const DPharm = () => {
         const entries = Array.isArray(response.data?.contentPrices)
           ? response.data.contentPrices
           : [];
+        const durationEntries = Array.isArray(response.data?.contentDurations)
+          ? response.data.contentDurations
+          : [];
+
+        const matchingDurations = durationEntries.filter((entry) =>
+          String(entry?.course || "").trim().toLowerCase() === "d.pharm" &&
+          String(entry?.category || "").trim().toLowerCase() === String(selectedCategory).trim().toLowerCase() &&
+          (!String(entry?.language || "").trim() ||
+            String(entry.language).trim().toLowerCase() === String(selectedLanguage).trim().toLowerCase()) &&
+          String(entry?.year || "").trim() !== ""
+        );
 
         const matching = entries.filter((entry) => {
           const entryKey = String(entry?.contentKey || "").trim().toLowerCase();
@@ -884,10 +897,16 @@ const DPharm = () => {
           );
         });
 
-        if (!cancelled) setYearPricing(matching);
+        if (!cancelled) {
+          setYearPricing(matching);
+          setYearDurations(matchingDurations);
+        }
       } catch (error) {
         console.error("D.Pharm year pricing load failed:", error);
-        if (!cancelled) setYearPricing([]);
+        if (!cancelled) {
+          setYearPricing([]);
+          setYearDurations([]);
+        }
       } finally {
         if (!cancelled) {
           setPricingLoading(false);
@@ -903,6 +922,30 @@ const DPharm = () => {
   const getYearPricing = (year) => {
     const key = getDPharmContentKey({ year }).toLowerCase();
     return yearPricing.find((entry) => String(entry?.contentKey || "").trim().toLowerCase() === key);
+  };
+
+  const getYearDuration = (year) => {
+    const duration = yearDurations.find((entry) =>
+      String(entry?.course || "").trim().toLowerCase() === "d.pharm" &&
+      String(entry?.category || "").trim().toLowerCase() === String(selectedCategory || "").trim().toLowerCase() &&
+      (!String(entry?.language || "").trim() ||
+        String(entry.language).trim().toLowerCase() === String(selectedLanguage || "").trim().toLowerCase()) &&
+      String(entry?.year || "").trim() === String(year)
+    );
+    if (!duration) return "";
+
+    const parts = [
+      [Number(duration.durationYears || 0), "Year", "Years"],
+      [Number(duration.durationMonths || 0), "Month", "Months"],
+      [Number(duration.durationDays || 0), "Day", "Days"],
+      [Number(duration.durationHours || 0), "Hour", "Hours"],
+      [Number(duration.durationMinutes || 0), "Minute", "Minutes"],
+    ];
+
+    return parts
+      .filter(([value]) => Number.isFinite(value) && value > 0)
+      .map(([value, singular, plural]) => `${value} ${value === 1 ? singular : plural}`)
+      .join(" + ");
   };
 
   useEffect(() => {
@@ -1014,7 +1057,55 @@ const DPharm = () => {
     }
   };
 
-  const handlePremiumPurchase = async (afterSuccess = null, scopeOverride = null) => {
+  const handlePremiumPurchase = (afterSuccess = null, scopeOverride = null) => {
+    const scope = scopeOverride || getScopeDetails();
+    const pricing = getYearPricing(scope.year);
+
+    if (!pricing || pricing.isActive === false) {
+      toast.error("Is year ki admin pricing nahi mili. Payment start nahi ki gayi.");
+      return;
+    }
+
+    if (pricing.accessType === "free" || Number(pricing.price || 0) <= 0) {
+      toast.success("Yeh year free hai.");
+      setUnlockedYears((current) =>
+        current.includes(Number(scope.year)) ? current : [...current, Number(scope.year)]
+      );
+      if (typeof afterSuccess === "function") afterSuccess();
+      return;
+    }
+
+    const basePrice = Number(pricing.price);
+    const discount = Number(pricing.discount ?? 0);
+    const finalPrice = Math.round(basePrice * (1 - discount / 100) * 100) / 100;
+
+    if (
+      !Number.isFinite(basePrice) || basePrice <= 0 ||
+      !Number.isFinite(discount) || discount < 0 || discount > 100 ||
+      !Number.isFinite(finalPrice) || finalPrice <= 0
+    ) {
+      toast.error("Admin pricing invalid hai. Payment start nahi ki gayi.");
+      return;
+    }
+
+    const accessDuration = getYearDuration(scope.year);
+    if (!accessDuration) {
+      toast.error("Is year ki admin access duration nahi mili. Payment start nahi ki gayi.");
+      return;
+    }
+
+    setPurchaseConfirmation({
+      scope,
+      basePrice,
+      discount,
+      finalPrice,
+      accessDuration,
+      title: `D.Pharm ${scope.category} - ${scope.language} - Year ${scope.year}`,
+      afterSuccess,
+    });
+  };
+
+  const startDPharmCheckout = async (afterSuccess = null, scopeOverride = null) => {
     const token = getToken();
     if (!token) {
       toast.error("Payment se pehle login karo.");
@@ -2131,6 +2222,73 @@ const DPharm = () => {
           error: { duration: 4000, style: { background: "#ef4444", color: "#fff" } },
         }}
       />
+
+      {purchaseConfirmation && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-purple-600">Payment Summary</p>
+                <h3 className="mt-1 text-xl font-extrabold text-gray-900">Confirm Purchase</h3>
+                <p className="mt-1 text-sm text-gray-500">{purchaseConfirmation.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurchaseConfirmation(null)}
+                className="rounded-full px-3 py-1 text-xl text-gray-500 hover:bg-gray-100"
+                aria-label="Close payment summary"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 rounded-xl bg-gray-50 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-gray-600">Original Price</span>
+                <span className={purchaseConfirmation.discount > 0 ? "font-semibold text-gray-500 line-through" : "font-semibold text-gray-800"}>
+                  ₹{purchaseConfirmation.basePrice.toFixed(2)}
+                </span>
+              </div>
+              {purchaseConfirmation.discount > 0 && (
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-green-700">Discount ({purchaseConfirmation.discount}%)</span>
+                  <span className="font-semibold text-green-700">
+                    -₹{(purchaseConfirmation.basePrice - purchaseConfirmation.finalPrice).toFixed(2)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t border-gray-200 pt-3">
+                <span className="font-bold text-gray-800">Final Payable</span>
+                <span className="text-2xl font-extrabold text-purple-700">
+                  ₹{purchaseConfirmation.finalPrice.toFixed(2)}
+                </span>
+              </div>
+              <p className="text-xs text-gray-500">Access duration: {purchaseConfirmation.accessDuration} after successful payment verification.</p>
+            </div>
+
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setPurchaseConfirmation(null)}
+                className="flex-1 rounded-xl border border-gray-300 px-4 py-3 font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const purchase = purchaseConfirmation;
+                  setPurchaseConfirmation(null);
+                  startDPharmCheckout(purchase.afterSuccess, purchase.scope);
+                }}
+                className="flex-1 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 px-4 py-3 font-bold text-white shadow-lg hover:from-purple-700 hover:to-indigo-700"
+              >
+                Continue to Pay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center">

@@ -159,6 +159,8 @@ const MPharm = () => {
   const [isPremium, setIsPremium] = useState(false);
   const [premiumPrice, setPremiumPrice] = useState(999);
   const [semesterPricing, setSemesterPricing] = useState([]);
+  const [semesterDurations, setSemesterDurations] = useState([]);
+  const [purchaseConfirmation, setPurchaseConfirmation] = useState(null);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [unlockedSemesters, setUnlockedSemesters] = useState([]);
   const [accessLoading, setAccessLoading] = useState(false);
@@ -573,6 +575,9 @@ const MPharm = () => {
         const records = Array.isArray(response?.data?.contentPrices)
           ? response.data.contentPrices
           : [];
+        const durationRecords = Array.isArray(response?.data?.contentDurations)
+          ? response.data.contentDurations
+          : [];
 
         const expectedBranch = String(selectedBranch).trim().toLowerCase();
         const expectedCategory = String(selectedCategory).trim().toLowerCase();
@@ -587,10 +592,23 @@ const MPharm = () => {
             item?.isActive !== false;
         });
 
-        if (!cancelled) setSemesterPricing(matchingPrices);
+        const matchingDurations = durationRecords.filter((item) =>
+          String(item?.course || "").trim().toLowerCase() === "m.pharm" &&
+          String(item?.category || "").trim().toLowerCase() === expectedCategory &&
+          String(item?.specialization || "").trim().toLowerCase() === expectedBranch &&
+          item?.isActive !== false
+        );
+
+        if (!cancelled) {
+          setSemesterPricing(matchingPrices);
+          setSemesterDurations(matchingDurations);
+        }
       } catch (error) {
         console.error("M.Pharm semester pricing fetch error:", error);
-        if (!cancelled) setSemesterPricing([]);
+        if (!cancelled) {
+          setSemesterPricing([]);
+          setSemesterDurations([]);
+        }
       } finally {
         if (!cancelled) setPricingLoading(false);
       }
@@ -628,6 +646,29 @@ const MPharm = () => {
       discount,
       finalPrice: Math.round(basePrice * (1 - discount / 100) * 100) / 100,
     };
+  };
+
+  const getSemesterDuration = (semester) => {
+    const duration = semesterDurations.find((entry) =>
+      String(entry?.course || "").trim().toLowerCase() === "m.pharm" &&
+      String(entry?.category || "").trim().toLowerCase() === String(selectedCategory || "").trim().toLowerCase() &&
+      String(entry?.specialization || "").trim().toLowerCase() === String(selectedBranch || "").trim().toLowerCase() &&
+      String(entry?.semester || "").trim() === String(semester)
+    );
+    if (!duration) return "";
+
+    const parts = [
+      [Number(duration.durationYears || 0), "Year", "Years"],
+      [Number(duration.durationMonths || 0), "Month", "Months"],
+      [Number(duration.durationDays || 0), "Day", "Days"],
+      [Number(duration.durationHours || 0), "Hour", "Hours"],
+      [Number(duration.durationMinutes || 0), "Minute", "Minutes"],
+    ];
+
+    return parts
+      .filter(([value]) => Number.isFinite(value) && value > 0)
+      .map(([value, singular, plural]) => `${value} ${value === 1 ? singular : plural}`)
+      .join(" + ");
   };
 
   const formatPrice = (value) =>
@@ -692,7 +733,7 @@ const MPharm = () => {
     return () => window.removeEventListener("pharmaverse:purchase-verified", onPurchaseVerified);
   }, [selectedCategory, selectedBranch]);
 
-  const handlePremiumPurchase = async (semesterOverride = null) => {
+  const startMPharmCheckout = async (semesterOverride = null) => {
     const purchaseSemester = Number(semesterOverride ?? selectedSemester);
     if (!selectedBranch || !selectedCategory || !Number.isInteger(purchaseSemester) || purchaseSemester < 1 || purchaseSemester > 4) {
       toast.error("Pehle branch, category aur valid semester select karo.");
@@ -791,6 +832,51 @@ const MPharm = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handlePremiumPurchase = (semesterOverride = null) => {
+    const purchaseSemester = Number(semesterOverride ?? selectedSemester);
+    if (!selectedBranch || !selectedCategory || !Number.isInteger(purchaseSemester) || purchaseSemester < 1 || purchaseSemester > 4) {
+      toast.error("Pehle branch, category aur valid semester select karo.");
+      return;
+    }
+
+    const pricing = getSemesterPricing(purchaseSemester);
+    if (!pricing || pricing.isActive === false) {
+      toast.error("Is semester ki admin pricing nahi mili. Payment start nahi ki gayi.");
+      return;
+    }
+
+    if (pricing.accessType === "free" || Number(pricing.price || 0) <= 0) {
+      toast.success("Yeh semester free hai.");
+      setUnlockedSemesters((current) => current.includes(purchaseSemester) ? current : [...current, purchaseSemester]);
+      return;
+    }
+
+    const basePrice = Number(pricing.price);
+    const discount = Number(pricing.discount ?? 0);
+    const finalPrice = Math.round(basePrice * (1 - discount / 100) * 100) / 100;
+    if (!Number.isFinite(basePrice) || basePrice <= 0 ||
+        !Number.isFinite(discount) || discount < 0 || discount > 100 ||
+        !Number.isFinite(finalPrice) || finalPrice <= 0) {
+      toast.error("Admin pricing invalid hai. Payment start nahi ki gayi.");
+      return;
+    }
+
+    const accessDuration = getSemesterDuration(purchaseSemester);
+    if (!accessDuration) {
+      toast.error("Is semester ki admin access duration nahi mili. Payment start nahi ki gayi.");
+      return;
+    }
+
+    setPurchaseConfirmation({
+      semester: purchaseSemester,
+      basePrice,
+      discount,
+      finalPrice,
+      accessDuration,
+      title: `M.Pharm ${selectedBranch} - ${selectedCategory} - Semester ${purchaseSemester}`,
+    });
   };
 
   // ========== HANDLERS ==========
@@ -2055,6 +2141,73 @@ const MPharm = () => {
           error: { duration: 4000, style: { background: "#ef4444", color: "#fff" } },
         }}
       />
+
+      {purchaseConfirmation && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-purple-600">Payment Summary</p>
+                <h3 className="mt-1 text-xl font-extrabold text-gray-900">Confirm Purchase</h3>
+                <p className="mt-1 text-sm text-gray-500">{purchaseConfirmation.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurchaseConfirmation(null)}
+                className="rounded-full px-3 py-1 text-xl text-gray-500 hover:bg-gray-100"
+                aria-label="Close payment summary"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 rounded-xl bg-gray-50 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-gray-600">Original Price</span>
+                <span className={purchaseConfirmation.discount > 0 ? "font-semibold text-gray-500 line-through" : "font-semibold text-gray-800"}>
+                  ₹{purchaseConfirmation.basePrice.toFixed(2)}
+                </span>
+              </div>
+              {purchaseConfirmation.discount > 0 && (
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-green-700">Discount ({purchaseConfirmation.discount}%)</span>
+                  <span className="font-semibold text-green-700">
+                    -₹{(purchaseConfirmation.basePrice - purchaseConfirmation.finalPrice).toFixed(2)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t border-gray-200 pt-3">
+                <span className="font-bold text-gray-800">Final Payable</span>
+                <span className="text-2xl font-extrabold text-purple-700">
+                  ₹{purchaseConfirmation.finalPrice.toFixed(2)}
+                </span>
+              </div>
+              <p className="text-xs text-gray-500">Access duration: {purchaseConfirmation.accessDuration} after successful payment verification.</p>
+            </div>
+
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setPurchaseConfirmation(null)}
+                className="flex-1 rounded-xl border border-gray-300 px-4 py-3 font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const purchase = purchaseConfirmation;
+                  setPurchaseConfirmation(null);
+                  startMPharmCheckout(purchase.semester);
+                }}
+                className="flex-1 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 px-4 py-3 font-bold text-white shadow-lg hover:from-purple-700 hover:to-indigo-700"
+              >
+                Continue to Pay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center">
