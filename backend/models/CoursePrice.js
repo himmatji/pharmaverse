@@ -168,18 +168,20 @@ const ContentDurationSchema = new mongoose.Schema(
 
     // Minutes, hours and days may be fractional (e.g. 1.3 hours).
     // Months and years should be whole numbers; admin route validates this.
-    durationValue: {
-      type: Number,
-      required: true,
-      min: 0.001,
-    },
+    durationYears: { type: Number, default: 0, min: 0 },
+    durationMonths: { type: Number, default: 0, min: 0 },
+    durationDays: { type: Number, default: 0, min: 0 },
+    durationHours: { type: Number, default: 0, min: 0 },
+    durationMinutes: { type: Number, default: 0, min: 0 },
 
+    // Legacy single-unit fields retained so old saved records remain readable.
+    durationValue: { type: Number, default: undefined, min: 0.001 },
     durationUnit: {
       type: String,
-      required: true,
       enum: ["minutes", "hours", "days", "months", "years"],
       lowercase: true,
       trim: true,
+      default: undefined,
     },
 
     updatedAt: {

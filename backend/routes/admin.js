@@ -4321,6 +4321,7 @@ const normalizeContentDurations = (input) => {
   if (!Array.isArray(input)) return { error: "contentDurations must be an array" };
   const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD"];
   const allowedCategories = ["Notes", "Exam Crash Course", "PYQs"];
+  const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
   const seen = new Set();
   const value = [];
   for (const raw of input) {
@@ -4331,13 +4332,22 @@ const normalizeContentDurations = (input) => {
     const year = String(item.year || "").trim();
     const language = String(item.language || "").trim().toLowerCase();
     const specialization = String(item.specialization || "").trim();
-    const durationValue = Number(item.durationValue);
-    const durationUnit = String(item.durationUnit || "").trim().toLowerCase();
+    const parts = {};
+    fields.forEach((field) => { parts[field] = Number(item[field] ?? 0); });
+
+    // Backward compatibility for clients still sending a single value/unit.
+    if (fields.every((field) => parts[field] === 0) && item.durationValue !== undefined) {
+      const legacyUnit = String(item.durationUnit || "").trim().toLowerCase();
+      const legacyField = ({ years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" })[legacyUnit];
+      if (legacyField) parts[legacyField] = Number(item.durationValue);
+    }
+
+    const numbers = fields.map((field) => parts[field]);
     if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
-        !Number.isFinite(durationValue) || durationValue <= 0 ||
-        !["minutes", "hours", "days", "months", "years"].includes(durationUnit) ||
-        (["months", "years"].includes(durationUnit) && !Number.isInteger(durationValue))) {
-      return { error: "Invalid course, category or duration value/unit. Months and years must be whole numbers." };
+        numbers.some((number) => !Number.isFinite(number) || number < 0) ||
+        !numbers.some((number) => number > 0) ||
+        !Number.isInteger(parts.durationYears) || !Number.isInteger(parts.durationMonths)) {
+      return { error: "Invalid duration. Set at least one positive value; years and months must be whole numbers." };
     }
     if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
         (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||
@@ -4350,8 +4360,7 @@ const normalizeContentDurations = (input) => {
     const key = [course, category, semester, year, language, specialization].join("::");
     if (seen.has(key)) return { error: "Duplicate duration identity found" };
     seen.add(key);
-    value.push({ course, category, semester, year, language, specialization,
-      durationValue, durationUnit, updatedAt: new Date() });
+    value.push({ course, category, semester, year, language, specialization, ...parts, updatedAt: new Date() });
   }
   return { value };
 };

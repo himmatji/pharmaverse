@@ -18,12 +18,16 @@ if (!CoursePrice.schema.path('contentDurations')) {
   }] });
 }
 // Add optional duration snapshot fields without disturbing older Payment records.
-if (!Payment.schema.path('accessDurationValue')) {
-  Payment.schema.add({
-    accessDurationValue: { type: Number, min: 0.001, default: null },
-    accessDurationUnit: { type: String, enum: ['minutes', 'hours', 'days', 'months', 'years'], default: null }
-  });
-}
+Payment.schema.add({
+  accessDurationYears: { type: Number, min: 0, default: null },
+  accessDurationMonths: { type: Number, min: 0, default: null },
+  accessDurationDays: { type: Number, min: 0, default: null },
+  accessDurationHours: { type: Number, min: 0, default: null },
+  accessDurationMinutes: { type: Number, min: 0, default: null },
+  // Legacy single-unit snapshot fields remain for orders already created.
+  accessDurationValue: { type: Number, min: 0.001, default: null },
+  accessDurationUnit: { type: String, enum: ['minutes', 'hours', 'days', 'months', 'years'], default: null }
+});
 
 const router = express.Router();
 
@@ -88,36 +92,33 @@ const normalizeUserLanguage = (value) => {
 
 const COURSE_ACCESS_MONTHS = 6;
 
-// Minutes, hours and days use exact elapsed time. Months/years use calendar
-// arithmetic with end-of-month clamping and therefore require whole numbers.
-const getConfiguredCourseAccessExpiry = (purchasedAt, durationValue, durationUnit) => {
-  const start = new Date(purchasedAt);
-  const value = Number(durationValue);
-  const unit = String(durationUnit || '').toLowerCase();
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(value) || value <= 0) {
+// Years/months are calendar additions with end-of-month clamping.
+// Days/hours/minutes are then added as exact elapsed time.
+const addCalendarMonths = (date, monthsToAdd) => {
+  if (!monthsToAdd) return date;
+  const originalDay = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + monthsToAdd);
+  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(originalDay, lastDay));
+  return date;
+};
+
+const getConfiguredCourseAccessExpiry = (purchasedAt, duration = {}) => {
+  const result = new Date(purchasedAt);
+  if (!Number.isFinite(result.getTime())) throw new Error('Invalid course access purchase date');
+  const years = Number(duration.years || 0);
+  const months = Number(duration.months || 0);
+  const days = Number(duration.days || 0);
+  const hours = Number(duration.hours || 0);
+  const minutes = Number(duration.minutes || 0);
+  const values = [years, months, days, hours, minutes];
+  if (values.some((value) => !Number.isFinite(value) || value < 0) ||
+      !Number.isInteger(years) || !Number.isInteger(months) || !values.some((value) => value > 0)) {
     throw new Error('Invalid course access duration snapshot');
   }
-
-  const elapsedUnits = {
-    minutes: 60 * 1000,
-    hours: 60 * 60 * 1000,
-    days: 24 * 60 * 60 * 1000
-  };
-  if (Object.prototype.hasOwnProperty.call(elapsedUnits, unit)) {
-    return new Date(start.getTime() + value * elapsedUnits[unit]);
-  }
-
-  if (!['months', 'years'].includes(unit) || !Number.isInteger(value)) {
-    throw new Error('Invalid course access duration unit or value');
-  }
-
-  const monthsToAdd = unit === 'years' ? value * 12 : value;
-  const result = new Date(start);
-  const originalDay = result.getDate();
-  result.setDate(1);
-  result.setMonth(result.getMonth() + monthsToAdd);
-  const lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
-  result.setDate(Math.min(originalDay, lastDay));
+  addCalendarMonths(result, years * 12 + months);
+  result.setTime(result.getTime() + days * 86400000 + hours * 3600000 + minutes * 60000);
   return result;
 };
 
@@ -128,13 +129,26 @@ const getCourseAccessExpiry = (purchasedAt = new Date()) => {
 };
 
 const getExpiryFromPaymentRecord = (paymentRecord, purchasedAt) => {
-  const durationValue = Number(paymentRecord?.get?.('accessDurationValue') ?? paymentRecord?.accessDurationValue);
-  const durationUnit = paymentRecord?.get?.('accessDurationUnit') ?? paymentRecord?.accessDurationUnit;
-  if (!Number.isFinite(durationValue) || durationValue <= 0 || !durationUnit) {
-    // Compatibility for already-created orders that predate duration snapshots.
-    return getCourseAccessExpiry(purchasedAt);
+  const get = (field) => Number(paymentRecord?.get?.(field) ?? paymentRecord?.[field] ?? 0);
+  const composite = {
+    years: get('accessDurationYears'), months: get('accessDurationMonths'),
+    days: get('accessDurationDays'), hours: get('accessDurationHours'),
+    minutes: get('accessDurationMinutes')
+  };
+  if (Object.values(composite).some((value) => value > 0)) {
+    return getConfiguredCourseAccessExpiry(purchasedAt, composite);
   }
-  return getConfiguredCourseAccessExpiry(purchasedAt, durationValue, durationUnit);
+
+  // Compatibility for orders created with the previous single-value format.
+  const durationValue = Number(paymentRecord?.get?.('accessDurationValue') ?? paymentRecord?.accessDurationValue);
+  const durationUnit = String(paymentRecord?.get?.('accessDurationUnit') ?? paymentRecord?.accessDurationUnit ?? '').toLowerCase();
+  if (Number.isFinite(durationValue) && durationValue > 0 && durationUnit) {
+    const legacy = { years: 0, months: 0, days: 0, hours: 0, minutes: 0 };
+    legacy[durationUnit] = durationValue;
+    return getConfiguredCourseAccessExpiry(purchasedAt, legacy);
+  }
+  // Compatibility for already-created orders that predate duration snapshots.
+  return getCourseAccessExpiry(purchasedAt);
 };
 
 const isPurchaseActive = (item, now = new Date()) => {
@@ -394,21 +408,28 @@ router.post('/create-order', authenticateToken, async (req, res) => {
         normalizeComparable(entry.language) === normalizeComparable(courseDetails.language) &&
         normalizeComparable(entry.specialization) === normalizeComparable(courseDetails.specialization)
       );
-      const configuredDurationValue = Number(matchingDuration?.durationValue);
-      const configuredDurationUnit = String(matchingDuration?.durationUnit || '').toLowerCase();
-      if (!matchingDuration || !Number.isFinite(configuredDurationValue) ||
-          configuredDurationValue <= 0 ||
-          !['minutes', 'hours', 'days', 'months', 'years'].includes(configuredDurationUnit) ||
-          (['months', 'years'].includes(configuredDurationUnit) && !Number.isInteger(configuredDurationValue))) {
+      const durationParts = {
+        years: Number(matchingDuration?.durationYears || 0),
+        months: Number(matchingDuration?.durationMonths || 0),
+        days: Number(matchingDuration?.durationDays || 0),
+        hours: Number(matchingDuration?.durationHours || 0),
+        minutes: Number(matchingDuration?.durationMinutes || 0)
+      };
+      // Convert legacy saved duration records when the composite fields are empty.
+      if (!Object.values(durationParts).some((value) => value > 0) && matchingDuration?.durationValue != null) {
+        const legacyUnit = String(matchingDuration.durationUnit || '').toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(durationParts, legacyUnit)) durationParts[legacyUnit] = Number(matchingDuration.durationValue);
+      }
+      const durationValues = Object.values(durationParts);
+      if (!matchingDuration || durationValues.some((value) => !Number.isFinite(value) || value < 0) ||
+          !durationValues.some((value) => value > 0) ||
+          !Number.isInteger(durationParts.years) || !Number.isInteger(durationParts.months)) {
         return res.status(400).json({
           success: false,
-          message: 'Access duration is not configured for this exact content. Please contact the admin.'
+          message: 'Access duration is not configured correctly for this exact content. Please contact the admin.'
         });
       }
-      accessDurationSnapshot = {
-        value: configuredDurationValue,
-        unit: configuredDurationUnit
-      };
+      accessDurationSnapshot = durationParts;
 
       const basePrice = Number(matchingPrice.price);
       const discount = Number(matchingPrice.discount || 0);
@@ -489,8 +510,11 @@ router.post('/create-order', authenticateToken, async (req, res) => {
       payment.set('language', courseDetails.language);
       payment.set('specialization', courseDetails.specialization);
       payment.set('contentKey', courseDetails.contentKey);
-      payment.set('accessDurationValue', accessDurationSnapshot?.value);
-      payment.set('accessDurationUnit', accessDurationSnapshot?.unit);
+      payment.set('accessDurationYears', accessDurationSnapshot?.years ?? 0);
+      payment.set('accessDurationMonths', accessDurationSnapshot?.months ?? 0);
+      payment.set('accessDurationDays', accessDurationSnapshot?.days ?? 0);
+      payment.set('accessDurationHours', accessDurationSnapshot?.hours ?? 0);
+      payment.set('accessDurationMinutes', accessDurationSnapshot?.minutes ?? 0);
     }
 
     await payment.save();

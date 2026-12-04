@@ -1043,7 +1043,18 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
       const headers = getAuthHeaders();
       if (!headers) throw new Error("Admin session missing. Please login again.");
       const response = await axios.get(`${API_URL}/course-durations`, headers);
-      setContentDurations(Array.isArray(response.data?.contentDurations) ? response.data.contentDurations : []);
+      const loaded = Array.isArray(response.data?.contentDurations) ? response.data.contentDurations : [];
+      setContentDurations(loaded.map((item) => {
+        // Migrate old single-unit records into the composite editor without losing them.
+        if (item.durationYears !== undefined || item.durationMonths !== undefined ||
+            item.durationDays !== undefined || item.durationHours !== undefined || item.durationMinutes !== undefined) return item;
+        const parts = { durationYears: 0, durationMonths: 0, durationDays: 0, durationHours: 0, durationMinutes: 0 };
+        const legacyValue = Number(item.durationValue || 0);
+        const legacyUnit = String(item.durationUnit || '').toLowerCase();
+        const legacyField = ({ years: 'durationYears', months: 'durationMonths', days: 'durationDays', hours: 'durationHours', minutes: 'durationMinutes' })[legacyUnit];
+        if (legacyField && Number.isFinite(legacyValue)) parts[legacyField] = legacyValue;
+        return { ...item, ...parts };
+      }));
     } catch (err) {
       alert("Duration settings load nahi hui: " + (err.response?.data?.message || err.message));
     } finally {
@@ -1060,29 +1071,29 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     setContentDurations((current) => {
       const index = current.findIndex((item) => durationIdentityKey(item) === key);
       if (index >= 0) return current.map((item, i) => i === index ? { ...item, [field]: value } : item);
-      return [...current, { ...identity, durationValue: field === "durationValue" ? value : 1,
-        durationUnit: field === "durationUnit" ? value : "months" }];
+      return [...current, { ...identity, durationYears: 0, durationMonths: 0, durationDays: 0, durationHours: 0, durationMinutes: 0, [field]: value }];
     });
   };
 
   const saveContentDurations = async () => {
+    const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
     const invalid = contentDurations.find((item) => {
-      const value = Number(item.durationValue);
-      const unit = String(item.durationUnit || "").toLowerCase();
-      return !Number.isFinite(value) || value <= 0 ||
-        !["minutes", "hours", "days", "months", "years"].includes(unit) ||
-        (["months", "years"].includes(unit) && !Number.isInteger(value));
+      const values = fields.map((field) => Number(item[field] || 0));
+      return values.some((value) => !Number.isFinite(value) || value < 0) ||
+        !values.some((value) => value > 0) ||
+        !Number.isInteger(values[0]) || !Number.isInteger(values[1]);
     });
-    if (invalid) {
-      alert("Duration positive honi chahiye. Minutes/Hours/Days decimal ho sakte hain; Months/Years whole number hone chahiye.");
-      return;
-    }
+    if (invalid) { alert("Duration mein kam se kam ek value positive honi chahiye. Years aur Months whole numbers hone chahiye."); return; }
     setSavingDurations(true);
     try {
       const headers = getAuthHeaders();
       if (!headers) throw new Error("Admin session missing. Please login again.");
       await axios.put(`${API_URL}/course-durations`, {
-        contentDurations: contentDurations.map((item) => ({ ...item, durationValue: Number(item.durationValue) }))
+        contentDurations: contentDurations.map((item) => ({ ...item,
+          durationYears: Number(item.durationYears || 0), durationMonths: Number(item.durationMonths || 0),
+          durationDays: Number(item.durationDays || 0), durationHours: Number(item.durationHours || 0),
+          durationMinutes: Number(item.durationMinutes || 0)
+        }))
       }, headers);
       alert("Access durations successfully save ho gayi!");
       await loadContentDurations();
@@ -2727,7 +2738,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                     language: language.value, specialization: specialization.value };
                   const saved = contentDurations.find((item) => durationIdentityKey(item) === durationIdentityKey(identity));
                   rows.push({ identity, label: `${option.label}${language.label ? ` · ${language.label}` : ""}`,
-                    durationValue: saved?.durationValue ?? "", durationUnit: saved?.durationUnit || "months" });
+                    durationYears: saved?.durationYears ?? 0, durationMonths: saved?.durationMonths ?? 0,
+                    durationDays: saved?.durationDays ?? 0, durationHours: saved?.durationHours ?? 0,
+                    durationMinutes: saved?.durationMinutes ?? 0 });
                 })));
             });
             return <div className="max-w-6xl mx-auto animate-fadeIn">
@@ -2743,9 +2756,9 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-slate-100"><h3 className="font-bold text-slate-800">{durationCourse} · {durationCategory}</h3><p className="text-xs text-slate-500 mt-1">Har semester/year ki duration alag set karein.</p></div>
-                {loadingDurations ? <div className="p-8 text-center text-slate-500">Loading duration settings...</div> : <div className="divide-y divide-slate-100">{rows.map((row) => <div key={durationIdentityKey(row.identity)} className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_150px_150px] gap-3 items-center"><div><div className="font-semibold text-sm text-slate-800">{row.label}</div><div className="text-xs text-slate-400">{row.identity.specialization || durationCourse}{row.identity.language ? ` · ${row.identity.language}` : ""}</div></div><input type="number" min="0.001" step="any" inputMode="decimal" placeholder="Duration" value={row.durationValue} onChange={(e) => updateContentDuration(row.identity, "durationValue", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200"/><select value={row.durationUnit} onChange={(e) => updateContentDuration(row.identity, "durationUnit", e.target.value)} className="w-full p-3 rounded-xl border border-slate-200 bg-white"><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option><option value="months">Months</option><option value="years">Years</option></select></div>)}</div>}
+                {loadingDurations ? <div className="p-8 text-center text-slate-500">Loading duration settings...</div> : <div className="divide-y divide-slate-100">{rows.map((row) => <div key={durationIdentityKey(row.identity)} className="p-4 grid grid-cols-1 sm:grid-cols-[1fr_repeat(5,minmax(90px,1fr))] gap-3 items-center"><div><div className="font-semibold text-sm text-slate-800">{row.label}</div><div className="text-xs text-slate-400">{row.identity.specialization || durationCourse}{row.identity.language ? ` · ${row.identity.language}` : ""}</div></div>{[["durationYears","Years"],["durationMonths","Months"],["durationDays","Days"],["durationHours","Hours"],["durationMinutes","Minutes"]].map(([field,label]) => <label key={field} className="block"><span className="block text-xs font-semibold text-slate-500 mb-1">{label}</span><input type="number" min="0" step="any" inputMode="decimal" placeholder="0" value={row[field]} onChange={(e) => updateContentDuration(row.identity, field, e.target.value)} className="w-full p-3 rounded-xl border border-slate-200"/></label>)}</div>)}</div>}
               </div>
-              <p className="text-xs text-slate-500 mt-4">Note: Duration successful payment ke exact timestamp se start hogi. Minutes, hours aur days decimal mein set kar sakte hain; e.g. 1.3 hours = 78 minutes.</p>
+              <p className="text-xs text-slate-500 mt-4">Note: Years/Months calendar ke hisaab se add honge; Days/Hours/Minutes exact elapsed time hain. Example: 1 Year + 2 Months + 4 Hours + 8 Minutes.</p>
             </div>;
           }
           if (isBranchTab()) return renderUploadTab();
