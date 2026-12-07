@@ -944,15 +944,19 @@ const BPharm = () => {
 
   // Semester-card sample preview supports PDFs and other uploaded file types.
   // Existing protected preview/download and payment flows remain unchanged.
+  // Semester-card sample preview for Notes, Exam Crash Course and PYQs.
+  // This is separate from protected full-file preview/download and payment flows.
   const handleSemesterSamplePreview = async (semester, event) => {
     event?.stopPropagation?.();
-    if (selectedCategory !== "Notes") {
-      toast("Sample preview is available for Notes.", { icon: "ℹ️" });
-      return;
-    }
 
-    const firstSubject = BPHARM_SUBJECTS[Number(semester)]?.[0];
-    if (!firstSubject) {
+    const category = selectedCategory;
+    if (!["Notes", "Exam Crash Course", "PYQs"].includes(category)) return;
+
+    const firstSubject = category === "Notes"
+      ? BPHARM_SUBJECTS[Number(semester)]?.[0]
+      : "";
+
+    if (category === "Notes" && !firstSubject) {
       toast.error("Is semester ka subject nahi mila.");
       return;
     }
@@ -962,14 +966,19 @@ const BPharm = () => {
       const response = await axios.get(
         `${API_BASE}/api/admin/public/semester-sample/${Number(semester)}`,
         {
-          params: { course: "B.Pharm", category: "Notes", subject: firstSubject, unit: 1 },
+          params: {
+            course: "B.Pharm",
+            category,
+            ...(category === "Notes" ? { subject: firstSubject, unit: 1 } : {}),
+          },
           responseType: "blob",
           timeout: 60000,
           headers: { Accept: "*/*" },
         }
       );
 
-      const contentType = String(response.headers?.["content-type"] || "application/octet-stream").split(";")[0].trim().toLowerCase();
+      const contentType = String(response.headers?.["content-type"] || "application/octet-stream")
+        .split(";")[0].trim().toLowerCase();
       const blob = response.data instanceof Blob
         ? new Blob([response.data], { type: contentType })
         : new Blob([response.data], { type: contentType });
@@ -984,7 +993,8 @@ const BPharm = () => {
       const url = URL.createObjectURL(blob);
       setSemesterSamplePreview({
         semester: Number(semester),
-        subject: firstSubject,
+        category,
+        subject: firstSubject || category,
         url,
         contentType,
         fileName: decodeURIComponent(response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`),
@@ -1431,7 +1441,7 @@ const BPharm = () => {
 
                     <div className={`mt-2 sm:mt-3 h-0.5 w-8 sm:w-12 bg-gradient-to-r ${colors.gradient} mx-auto rounded-full transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-center`}></div>
                     <div className="mt-2 text-[9px] sm:text-xs font-['Inter'] font-medium text-gray-400">{BPHARM_SUBJECTS[sem]?.length || 0} Sub</div>
-                    {selectedCategory === "Notes" && (
+                    {["Notes", "Exam Crash Course", "PYQs"].includes(selectedCategory) && (
                       <button
                         type="button"
                         onClick={(event) => handleSemesterSamplePreview(sem, event)}
@@ -2108,8 +2118,8 @@ const BPharm = () => {
           <div className="flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
               <div className="min-w-0">
-                <h3 className="truncate text-sm font-bold text-gray-800 sm:text-base">Semester {semesterSamplePreview.semester} Sample Preview</h3>
-                <p className="truncate text-xs text-gray-500">{semesterSamplePreview.subject} • Unit 1 • {semesterSamplePreview.fileName}</p>
+                <h3 className="truncate text-sm font-bold text-gray-800 sm:text-base">Semester {semesterSamplePreview.semester} {semesterSamplePreview.category} Sample Preview</h3>
+                <p className="truncate text-xs text-gray-500">{semesterSamplePreview.category === "Notes" ? `${semesterSamplePreview.subject} • Unit 1` : semesterSamplePreview.category} • {semesterSamplePreview.fileName}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {semesterSamplePreview.downloadOnly && (
@@ -2133,7 +2143,7 @@ const BPharm = () => {
             )}
             <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-center">
               <p className="text-sm font-bold text-gray-800">{semesterSamplePreview.contentType === "application/pdf" ? "Unlock Full PDF" : "Sample File Preview"}</p>
-              <p className="mt-1 text-xs text-gray-500">{semesterSamplePreview.contentType === "application/pdf" ? "First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF." : "Preview is showing the first subject's uploaded file for this semester. Unsupported formats can be downloaded and opened with a compatible app."}</p>
+              <p className="mt-1 text-xs text-gray-500">{semesterSamplePreview.contentType === "application/pdf" ? "First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF." : "Preview is showing the first uploaded file for this category and semester. Unsupported formats can be downloaded and opened with a compatible app."}</p>
             </div>
           </div>
         </div>

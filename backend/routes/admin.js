@@ -5415,46 +5415,49 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
   try {
     const semester = Number(req.params.semester);
     const course = String(req.query.course || "B.Pharm").trim();
-    const category = String(req.query.category || "Notes").trim();
+    const category = String(req.query.category || "").trim();
     const subject = String(req.query.subject || "").trim();
     const unit = Number(req.query.unit || 1);
 
     if (!Number.isInteger(semester) || semester < 1 || semester > 8) {
       return res.status(400).json({ success: false, message: "Invalid semester" });
     }
-    if (course.toLowerCase() !== "b.pharm" || category.toLowerCase() !== "notes") {
-      return res.status(400).json({ success: false, message: "Invalid course or category" });
+
+    if (!/^B\.Pharm$/i.test(course)) {
+      return res.status(400).json({ success: false, message: "Invalid course" });
     }
-    if (!subject || subject.length > 200) {
+
+    if (!["Notes", "Exam Crash Course", "PYQs"].includes(category)) {
+      return res.status(400).json({ success: false, message: "Invalid category" });
+    }
+
+    if (category === "Notes" && (!subject || subject.length > 200)) {
       return res.status(400).json({ success: false, message: "Valid subject is required" });
     }
-    if (!Number.isInteger(unit) || unit < 1) {
-      return res.status(400).json({ success: false, message: "Invalid unit" });
+
+    const escapeRegex = (value) => String(value).replace(/[|\{}()[\]^$+*?.-]/g, "\$&");
+    const query = {
+      course: { $regex: "^B\.Pharm$", $options: "i" },
+      category: { $regex: `^${escapeRegex(category)}$`, $options: "i" },
+      semester
+    };
+
+    if (category === "Notes") {
+      query.subject = { $regex: `^${escapeRegex(subject)}$`, $options: "i" };
+      query.unit = Number.isInteger(unit) && unit > 0 ? unit : 1;
     }
 
-    const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const exact = (value) => ({ $regex: `^${escapeRegex(value)}$`, $options: "i" });
-
-    // Always match the requested semester, subject and unit. Prefer the latest
-    // upload for that exact combination so an older duplicate cannot win.
-    const note = await Note.findOne({
-      course: exact("B.Pharm"),
-      category: exact("Notes"),
-      semester: semester,
-      subject: exact(subject),
-      unit: unit
-    }).sort({ createdAt: -1, _id: -1 });
+    // Always choose the earliest uploaded matching file for this semester/category.
+    const note = await Note.findOne(query).sort({ createdAt: 1, _id: 1 });
 
     if (!note) {
       return res.status(404).json({
         success: false,
-        message: `Semester ${semester} – ${subject} Unit ${unit} file not found`
+        message: `Semester ${semester} ${category} ka sample file abhi available nahi hai`
       });
     }
 
     let originalBuffer;
-    let storedMimeType = String(note.fileType || "").split(";")[0].trim().toLowerCase();
-
     if (note.isDirectFile && note.filePath) {
       const resolvedPath = path.resolve(note.filePath);
       const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
@@ -5462,30 +5465,63 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
         return res.status(403).json({ success: false, message: "Invalid file location" });
       }
       if (!fs.existsSync(resolvedPath)) {
-        return res.status(404).json({ success: false, message: "Uploaded file is missing from server storage" });
+        return res.status(404).json({ success: false, message: "Uploaded sample file not found on server" });
       }
       originalBuffer = fs.readFileSync(resolvedPath);
     } else {
       const rawData = String(note.fileData || "");
-      const match = rawData.match(/^data:([^;]+);base64,([\s\S]+)$/);
-      if (!match) {
-        return res.status(400).json({ success: false, message: "Stored file data is invalid" });
+      const match = rawData.match(/^data:([^;]+);base64,(.+)$/s);
+      const base64 = match ? match[2] : rawData;
+      if (!base64) {
+        return res.status(404).json({ success: false, message: "Sample file data is empty" });
       }
-      storedMimeType = String(match[1] || storedMimeType || "application/octet-stream").toLowerCase();
-      originalBuffer = Buffer.from(match[2], "base64");
+      originalBuffer = Buffer.from(base64, "base64");
     }
 
     if (!originalBuffer || !originalBuffer.length) {
-      return res.status(404).json({ success: false, message: "Uploaded file is empty" });
+      return res.status(404).json({ success: false, message: "Sample file is empty" });
     }
 
-    const fileName = String(note.fileName || note.title || `Semester-${semester}-Unit-${unit}-sample`)
-      .replace(/[\r\n"\\/]/g, "_")
-      .slice(0, 180);
+    const fileName = String(note.fileName || `Semester-${semester}-sample`).replace(/[\\r\\n"]/g, "_");
     const extension = path.extname(fileName).toLowerCase();
+    const declaredType = String(note.fileType || "").split(";")[0].trim().toLowerCase();
+    const extensionTypes = {
+      ".pdf": "application/pdf",
+      ".txt": "text/plain",
+      ".json": "application/json",
+      ".js": "text/plain",
+      ".jsx": "text/plain",
+      ".ts": "text/plain",
+      ".tsx": "text/plain",
+      ".css": "text/plain",
+      ".html": "text/plain",
+      ".htm": "text/plain",
+      ".xml": "text/plain",
+      ".csv": "text/csv",
+      ".md": "text/plain",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".webp": "image/webp",
+      ".bmp": "image/bmp",
+      ".svg": "image/svg+xml"
+    };
+    const contentType = declaredType && declaredType !== "application/octet-stream"
+      ? declaredType
+      : (extensionTypes[extension] || "application/octet-stream");
 
-    // Keep PDFs as protected samples: show the first two pages and lock the rest.
-    if (storedMimeType === "application/pdf" || extension === ".pdf") {
+    const setPreviewHeaders = (type, name = fileName) => {
+      res.setHeader("Content-Type", type);
+      res.setHeader("Content-Disposition", `inline; filename="${name}"`);
+      res.setHeader("X-Preview-File-Name", encodeURIComponent(name));
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+    };
+
+    if (contentType === "application/pdf" || extension === ".pdf") {
       const originalPdf = await PDFDocument.load(originalBuffer);
       const totalPages = originalPdf.getPageCount();
       if (totalPages < 1) {
@@ -5507,58 +5543,63 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
         const page = previewPdf.addPage([width, height]);
         page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(0.94, 0.95, 0.98) });
         const heading = "CONTENT LOCKED";
-        const subheading = "Unlock Full PDF to view this page";
-        const headingSize = 22;
-        const subheadingSize = 12;
+        const subheading = "Unlock this semester to view this page";
         page.drawText(heading, {
-          x: Math.max(30, (width - font.widthOfTextAtSize(heading, headingSize)) / 2),
-          y: height / 2 + 14, size: headingSize, font, color: rgb(0.30, 0.34, 0.44)
+          x: Math.max(30, (width - font.widthOfTextAtSize(heading, 22)) / 2),
+          y: height / 2 + 14,
+          size: 22,
+          font,
+          color: rgb(0.30, 0.34, 0.44)
         });
         page.drawText(subheading, {
-          x: Math.max(30, (width - font.widthOfTextAtSize(subheading, subheadingSize)) / 2),
-          y: height / 2 - 16, size: subheadingSize, font, color: rgb(0.43, 0.46, 0.54)
+          x: Math.max(30, (width - font.widthOfTextAtSize(subheading, 12)) / 2),
+          y: height / 2 - 16,
+          size: 12,
+          font,
+          color: rgb(0.43, 0.46, 0.54)
         });
       }
 
       const previewBytes = await previewPdf.save();
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", 'inline; filename="PharmaVerse-Semester-Sample.pdf"');
-      res.setHeader("X-Preview-File-Type", "application/pdf");
-      res.setHeader("X-Preview-Download-Only", "false");
+      setPreviewHeaders("application/pdf", `PharmaVerse-Semester-${semester}-Sample.pdf`);
       res.setHeader("X-Preview-Pages", String(visiblePageCount));
       res.setHeader("X-Total-Pages", String(totalPages));
-      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
-      res.setHeader("X-Content-Type-Options", "nosniff");
       return res.send(Buffer.from(previewBytes));
     }
 
-    // Browser-safe inline previews. Active content (HTML/SVG/JS/XML) is forced
-    // to plain text so uploaded files cannot execute scripts in the site origin.
-    const textExtensions = new Set([".txt", ".json", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".htm", ".xml", ".md", ".csv", ".log"]);
-    const imageTypes = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"]);
-    const safeInlineTypes = new Set(["application/pdf", ...imageTypes, "text/plain", "text/csv"]);
-    let responseMimeType = storedMimeType || "application/octet-stream";
-    let downloadOnly = false;
-
-    if (textExtensions.has(extension) || responseMimeType === "application/json" || responseMimeType.includes("javascript") || responseMimeType.includes("xml") || responseMimeType === "image/svg+xml" || responseMimeType === "text/html") {
-      responseMimeType = "text/plain; charset=utf-8";
-    } else if (!safeInlineTypes.has(responseMimeType)) {
-      responseMimeType = "application/octet-stream";
-      downloadOnly = true;
+    // Image formats are displayed directly. Text/code/data formats are limited
+    // to a small excerpt so this public sample endpoint never exposes the full file.
+    if (contentType.startsWith("image/")) {
+      setPreviewHeaders(contentType);
+      return res.send(originalBuffer);
     }
 
-    res.setHeader("Content-Type", responseMimeType);
-    res.setHeader("Content-Disposition", `${downloadOnly ? "attachment" : "inline"}; filename="${fileName}"`);
-    res.setHeader("X-Preview-File-Type", responseMimeType);
-    res.setHeader("X-Preview-Download-Only", String(downloadOnly));
-    res.setHeader("X-Preview-File-Name", encodeURIComponent(fileName));
-    res.setHeader("Content-Length", String(originalBuffer.length));
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    return res.end(originalBuffer);
+    const isTextPreview =
+      contentType.startsWith("text/") ||
+      ["application/json", "application/xml", "application/javascript", "application/x-javascript"].includes(contentType) ||
+      [".json", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".htm", ".xml", ".csv", ".md", ".txt"].includes(extension);
+
+    if (isTextPreview) {
+      const maxBytes = 20 * 1024;
+      const excerpt = originalBuffer.subarray(0, maxBytes).toString("utf8");
+      const suffix = originalBuffer.length > maxBytes
+        ? "\n\n--- SAMPLE PREVIEW LIMIT REACHED. UNLOCK THE SEMESTER TO ACCESS THE FULL FILE. ---"
+        : "";
+      // Always serve potentially active formats as plain text, never executable HTML/JS.
+      setPreviewHeaders("text/plain; charset=utf-8", `${fileName}.preview.txt`);
+      return res.send(Buffer.from(`${excerpt}${suffix}`, "utf8"));
+    }
+
+    return res.status(415).json({
+      success: false,
+      message: `Is file type (${contentType}) ka safe browser sample preview supported nahi hai. Admin se PDF, TXT, JSON ya image format mein upload karwayein.`
+    });
   } catch (error) {
     console.error("B.Pharm semester sample preview error:", error);
-    return res.status(500).json({ success: false, message: "Unable to open semester sample file" });
+    return res.status(500).json({
+      success: false,
+      message: "Unable to generate semester sample preview"
+    });
   }
 });
 
