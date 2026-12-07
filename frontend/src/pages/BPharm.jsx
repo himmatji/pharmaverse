@@ -161,6 +161,10 @@ const BPharm = () => {
   const [pricingLoading, setPricingLoading] = useState(false);
   const [purchaseConfirmation, setPurchaseConfirmation] = useState(null);
 
+  // Separate semester-card sample preview (does not reuse the existing PDF Preview flow).
+  const [semesterSamplePreview, setSemesterSamplePreview] = useState(null);
+  const [semesterSampleLoading, setSemesterSampleLoading] = useState(false);
+
   const [directFiles, setDirectFiles] = useState([]);
   const [isDirectLoading, setIsDirectLoading] = useState(false);
   const [directError, setDirectError] = useState("");
@@ -938,6 +942,61 @@ const BPharm = () => {
     }
   };
 
+  // New semester-card sample preview. Existing handleView/handleDownload remain unchanged.
+  const handleSemesterSamplePreview = async (semester, event) => {
+    event?.stopPropagation?.();
+    if (selectedCategory !== "Notes") {
+      toast("Sample preview is available for Notes.", { icon: "ℹ️" });
+      return;
+    }
+
+    const firstSubject = BPHARM_SUBJECTS[Number(semester)]?.[0];
+    if (!firstSubject) {
+      toast.error("Is semester ka subject nahi mila.");
+      return;
+    }
+
+    setSemesterSampleLoading(true);
+    try {
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/semester-sample/${Number(semester)}`,
+        {
+          params: { course: "B.Pharm", category: "Notes", subject: firstSubject, unit: 1 },
+          responseType: "blob",
+          timeout: 60000,
+          headers: { Accept: "application/pdf" },
+        }
+      );
+
+      const contentType = response.headers?.["content-type"] || "application/pdf";
+      const blob = response.data instanceof Blob
+        ? new Blob([response.data], { type: contentType })
+        : new Blob([response.data], { type: "application/pdf" });
+
+      if (contentType.includes("application/json")) {
+        const messageText = await blob.text();
+        let message = "Sample PDF available nahi hai.";
+        try { message = JSON.parse(messageText)?.message || message; } catch { /* keep fallback */ }
+        throw new Error(message);
+      }
+
+      const url = URL.createObjectURL(blob);
+      setSemesterSamplePreview({ semester: Number(semester), subject: firstSubject, url });
+    } catch (error) {
+      console.error("Semester sample preview failed:", error);
+      toast.error(error?.response?.data?.message || error?.message || "Sample PDF open nahi ho paayi.");
+    } finally {
+      setSemesterSampleLoading(false);
+    }
+  };
+
+  const closeSemesterSamplePreview = () => {
+    setSemesterSamplePreview((current) => {
+      if (current?.url) URL.revokeObjectURL(current.url);
+      return null;
+    });
+  };
+
   const handleView = (item) => fetchProtectedPdf(item, "preview");
   const handleDownload = (item) => fetchProtectedPdf(item, "download");
 
@@ -1355,6 +1414,17 @@ const BPharm = () => {
 
                     <div className={`mt-2 sm:mt-3 h-0.5 w-8 sm:w-12 bg-gradient-to-r ${colors.gradient} mx-auto rounded-full transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-center`}></div>
                     <div className="mt-2 text-[9px] sm:text-xs font-['Inter'] font-medium text-gray-400">{BPHARM_SUBJECTS[sem]?.length || 0} Sub</div>
+                    {selectedCategory === "Notes" && (
+                      <button
+                        type="button"
+                        onClick={(event) => handleSemesterSamplePreview(sem, event)}
+                        disabled={semesterSampleLoading}
+                        className="relative z-20 mt-2 inline-flex items-center justify-center gap-1 rounded-full border border-blue-200 bg-white/90 px-3 py-1.5 text-[9px] sm:text-xs font-['Inter'] font-bold text-blue-700 shadow-sm transition-all hover:bg-blue-50 hover:shadow-md disabled:cursor-wait disabled:opacity-60"
+                      >
+                        <Eye size={12} />
+                        {semesterSampleLoading ? "Loading..." : "Preview Sample"}
+                      </button>
+                    )}
                     <div className="mt-1 flex items-center justify-center gap-1">
                       <div className={`w-1 h-1 rounded-full ${isLocked ? "bg-gray-400" : "bg-emerald-400 animate-pulse"}`}></div>
                       <span className={`text-[7px] sm:text-[9px] font-['Inter'] font-medium ${isLocked ? "text-gray-500" : "text-emerald-500"}`}>{isLocked ? "Unlock" : "Available"}</span>
@@ -2015,8 +2085,62 @@ const BPharm = () => {
           </div>
         )}
       </div>
+
+      {semesterSamplePreview && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-2 sm:p-5" onClick={closeSemesterSamplePreview}>
+          <div className="flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-gray-800 sm:text-base">Semester {semesterSamplePreview.semester} Sample Preview</h3>
+                <p className="truncate text-xs text-gray-500">{semesterSamplePreview.subject} • Unit 1</p>
+              </div>
+              <button type="button" onClick={closeSemesterSamplePreview} className="rounded-lg bg-gray-100 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-200">Close</button>
+            </div>
+            <iframe title={`Semester ${semesterSamplePreview.semester} sample PDF`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
+            <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-center">
+              <p className="text-sm font-bold text-gray-800">Unlock Full PDF</p>
+              <p className="mt-1 text-xs text-gray-500">First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF.</p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  
+
+
+
+
+
+
+
 };
 
 export default BPharm;

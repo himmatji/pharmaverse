@@ -15,9 +15,27 @@ const FreeMaterial = require("../models/FreeMaterial");
 const Notice = require("../models/Notice");
 const Payment = require("../models/Payment");
 const CoursePrice = require("../models/CoursePrice");
+// Backward-compatible schema extension for independently managed access durations.
+if (!CoursePrice.schema.path("contentDurations")) {
+  CoursePrice.schema.add({
+    contentDurations: [{
+      course: { type: String, required: true },
+      category: { type: String, required: true },
+      semester: { type: String, default: "" },
+      year: { type: String, default: "" },
+      language: { type: String, default: "" },
+      specialization: { type: String, default: "" },
+      durationValue: { type: Number, required: true, min: 0.001 },
+      durationUnit: { type: String, enum: ["minutes", "hours", "days", "months", "years"], required: true },
+      updatedAt: { type: Date, default: Date.now },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }
+    }]
+  });
+}
 const InterviewMaterial = require("../models/InterviewMaterial");
 const PushSubscription = require("../models/PushSubscription");
 const webpush = require("web-push");
+const { PDFDocument, StandardFonts, rgb } = require("pdf-lib");
 
 // Keep uploader metadata available even when older InterviewMaterial schemas
 // do not yet define these optional fields.
@@ -3945,23 +3963,9 @@ router.get(
             createdAt: -1
           });
 
-      const usersWithPurchaseCounts = users.map((user) => {
-        const userData = user.toObject();
-        const purchasedItems = Array.isArray(userData.purchasedItems)
-          ? userData.purchasedItems
-          : [];
-
-        // Each distinct course-content purchase represents one purchased subject/course.
-        userData.purchasedCourseCount = purchasedItems.filter((item) =>
-          String(item?.productType || "").toLowerCase() === "course-content"
-        ).length;
-
-        return userData;
-      });
-
       return res.json({
         success: true,
-        data: usersWithPurchaseCounts
+        data: users
       });
 
     } catch (error) {
@@ -4316,13 +4320,11 @@ const adminCanManageContentPrice = (admin, contentPrice) => {
 // =========================================================
 const normalizeContentDurations = (input) => {
   if (!Array.isArray(input)) return { error: "contentDurations must be an array" };
-  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD", "Interview Material"];
-  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs", "Interview Material"];
+  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD"];
+  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs"];
   const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
-  const legacyUnits = { years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" };
   const seen = new Set();
   const value = [];
-
   for (const raw of input) {
     const item = raw || {};
     const course = String(item.course || "").trim();
@@ -4332,38 +4334,30 @@ const normalizeContentDurations = (input) => {
     const language = String(item.language || "").trim().toLowerCase();
     const specialization = String(item.specialization || "").trim();
     const parts = {};
-    fields.forEach((field) => {
-      const rawValue = item[field];
-      parts[field] = rawValue === "" || rawValue === null || rawValue === undefined ? 0 : Number(rawValue);
-    });
+    fields.forEach((field) => { parts[field] = Number(item[field] ?? 0); });
 
-    // Migrate older one-value records without discarding their configured duration.
+    // Backward compatibility for clients still sending a single value/unit.
     if (fields.every((field) => parts[field] === 0) && item.durationValue !== undefined) {
-      const legacyField = legacyUnits[String(item.durationUnit || "").trim().toLowerCase()];
+      const legacyUnit = String(item.durationUnit || "").trim().toLowerCase();
+      const legacyField = ({ years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" })[legacyUnit];
       if (legacyField) parts[legacyField] = Number(item.durationValue);
     }
 
     const numbers = fields.map((field) => parts[field]);
     if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
         numbers.some((number) => !Number.isFinite(number) || number < 0) ||
-        numbers.every((number) => number === 0)) {
-      return { error: "Invalid duration. At least one of Years, Months, Days, Hours or Minutes must be greater than zero; other fields may be zero or decimal values." };
+        !numbers.some((number) => number > 0) ||
+        !Number.isInteger(parts.durationYears) || !Number.isInteger(parts.durationMonths)) {
+      return { error: "Invalid duration. Set at least one positive value; years and months must be whole numbers." };
     }
-
-    if (course === "Interview Material") {
-      if (category !== "Interview Material" || semester || year || language || specialization) {
-        return { error: "Interview Material duration must use the global All Materials identity." };
-      }
-    } else if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
+    if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
         (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||
         (course === "D.Pharm" && !["hindi", "english"].includes(language)) ||
         (course !== "D.Pharm" && language) ||
         (course === "M.Pharm" && !specialization) ||
-        (course !== "M.Pharm" && specialization) ||
-        (course !== "D.Pharm" && course !== "M.Pharm" && !["B.Pharm", "M.Pharm", "PhD", "D.Pharm", "Pharm.D"].includes(course))) {
+        (course !== "M.Pharm" && specialization)) {
       return { error: `Invalid semester/year/language/specialization identity for ${course}` };
     }
-
     const key = [course, category, semester, year, language, specialization].join("::");
     if (seen.has(key)) return { error: "Duplicate duration identity found" };
     seen.add(key);
@@ -5410,6 +5404,152 @@ const sendStoredFile = async (
 
 
 /* =========================================================
+   B.PHARM SEMESTER SAMPLE PREVIEW
+   Public sample endpoint: only the first two original pages are returned.
+   All later pages are replaced with locked placeholder pages, so the
+   original full PDF is never delivered by this preview endpoint.
+   Existing preview/download/payment routes remain unchanged.
+========================================================= */
+
+router.get("/public/semester-sample/:semester", async (req, res) => {
+  try {
+    const semester = Number(req.params.semester);
+    const category = String(req.query.category || "").trim();
+    const subject = String(req.query.subject || "").trim();
+
+    if (!Number.isInteger(semester) || semester < 1 || semester > 8) {
+      return res.status(400).json({ success: false, message: "Invalid semester" });
+    }
+
+    if (category.toLowerCase() !== "notes") {
+      return res.status(400).json({ success: false, message: "Preview is available for Notes only" });
+    }
+
+    if (!subject || subject.length > 200) {
+      return res.status(400).json({ success: false, message: "Valid subject is required" });
+    }
+
+    const escapeRegex = (value) => String(value).replace(/[|\\{}()[\]^$+*?.-]/g, "\\$&");
+
+    const note = await Note.findOne({
+      course: { $regex: "^B\\.Pharm$", $options: "i" },
+      category: { $regex: "^Notes$", $options: "i" },
+      semester,
+      subject: { $regex: `^${escapeRegex(subject)}$`, $options: "i" },
+      unit: 1,
+      fileType: { $regex: "pdf", $options: "i" }
+    }).sort({ createdAt: 1, _id: 1 });
+
+    if (!note) {
+      return res.status(404).json({ success: false, message: "First unit PDF is not available yet" });
+    }
+
+    let originalBuffer;
+
+    // Support large files stored on disk as well as legacy Base64 PDF records.
+    if (note.isDirectFile && note.filePath) {
+      const resolvedPath = path.resolve(note.filePath);
+      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
+
+      if (!resolvedPath.startsWith(`${allowedRoot}${path.sep}`)) {
+        return res.status(403).json({ success: false, message: "Invalid file location" });
+      }
+
+      if (!fs.existsSync(resolvedPath)) {
+        return res.status(404).json({ success: false, message: "Physical PDF file not found" });
+      }
+
+      originalBuffer = fs.readFileSync(resolvedPath);
+    } else {
+      const rawData = String(note.fileData || "");
+      const match = rawData.match(/^data:([^;]+);base64,(.+)$/);
+
+      if (!match || !String(match[1]).toLowerCase().includes("pdf")) {
+        return res.status(400).json({ success: false, message: "Stored PDF data is invalid" });
+      }
+
+      originalBuffer = Buffer.from(match[2], "base64");
+    }
+
+    if (!originalBuffer || !originalBuffer.length) {
+      return res.status(404).json({ success: false, message: "PDF data is empty" });
+    }
+
+    const originalPdf = await PDFDocument.load(originalBuffer);
+    const totalPages = originalPdf.getPageCount();
+
+    if (totalPages < 1) {
+      return res.status(400).json({ success: false, message: "PDF has no pages" });
+    }
+
+    const previewPdf = await PDFDocument.create();
+    const visiblePageCount = Math.min(2, totalPages);
+    const copiedPages = await previewPdf.copyPages(
+      originalPdf,
+      Array.from({ length: visiblePageCount }, (_, index) => index)
+    );
+    copiedPages.forEach((page) => previewPdf.addPage(page));
+
+    // Keep the document's page count visible, but never include original
+    // page content after page 2. Locked pages are intentionally placeholders.
+    const font = await previewPdf.embedFont(StandardFonts.HelveticaBold);
+
+    for (let pageIndex = visiblePageCount; pageIndex < totalPages; pageIndex += 1) {
+      const originalPage = originalPdf.getPage(pageIndex);
+      const { width, height } = originalPage.getSize();
+      const page = previewPdf.addPage([width, height]);
+
+      page.drawRectangle({
+        x: 0,
+        y: 0,
+        width,
+        height,
+        color: rgb(0.94, 0.95, 0.98)
+      });
+
+      const heading = "CONTENT LOCKED";
+      const subheading = "Unlock Full PDF to view this page";
+      const headingSize = 22;
+      const subheadingSize = 12;
+
+      page.drawText(heading, {
+        x: Math.max(30, (width - font.widthOfTextAtSize(heading, headingSize)) / 2),
+        y: height / 2 + 14,
+        size: headingSize,
+        font,
+        color: rgb(0.30, 0.34, 0.44)
+      });
+
+      page.drawText(subheading, {
+        x: Math.max(30, (width - font.widthOfTextAtSize(subheading, subheadingSize)) / 2),
+        y: height / 2 - 16,
+        size: subheadingSize,
+        font,
+        color: rgb(0.43, 0.46, 0.54)
+      });
+    }
+
+    const previewBytes = await previewPdf.save();
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", 'inline; filename="PharmaVerse-Semester-Sample.pdf"');
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("X-Preview-Pages", String(visiblePageCount));
+    res.setHeader("X-Total-Pages", String(totalPages));
+
+    return res.send(Buffer.from(previewBytes));
+  } catch (error) {
+    console.error("B.Pharm semester sample preview error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to generate semester PDF preview"
+    });
+  }
+});
+
+/* =========================================================
    PUBLIC PREVIEW
 ========================================================= */
 
@@ -6293,13 +6433,9 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
   }
 });
 
-
-
-
 /* =========================================================
    FINAL EXPORT
 ========================================================= */
-
 module.exports = router;
 
 
