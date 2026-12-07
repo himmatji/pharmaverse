@@ -942,7 +942,8 @@ const BPharm = () => {
     }
   };
 
-  // New semester-card sample preview. Existing handleView/handleDownload remain unchanged.
+  // Semester-card sample preview supports PDFs and other uploaded file types.
+  // Existing protected preview/download and payment flows remain unchanged.
   const handleSemesterSamplePreview = async (semester, event) => {
     event?.stopPropagation?.();
     if (selectedCategory !== "Notes") {
@@ -964,27 +965,43 @@ const BPharm = () => {
           params: { course: "B.Pharm", category: "Notes", subject: firstSubject, unit: 1 },
           responseType: "blob",
           timeout: 60000,
-          headers: { Accept: "application/pdf" },
+          headers: { Accept: "*/*" },
         }
       );
 
-      const contentType = response.headers?.["content-type"] || "application/pdf";
+      const contentType = String(response.headers?.["content-type"] || "application/octet-stream").split(";")[0].trim().toLowerCase();
       const blob = response.data instanceof Blob
         ? new Blob([response.data], { type: contentType })
-        : new Blob([response.data], { type: "application/pdf" });
+        : new Blob([response.data], { type: contentType });
 
       if (contentType.includes("application/json")) {
         const messageText = await blob.text();
-        let message = "Sample PDF available nahi hai.";
+        let message = "Sample file available nahi hai.";
         try { message = JSON.parse(messageText)?.message || message; } catch { /* keep fallback */ }
         throw new Error(message);
       }
 
       const url = URL.createObjectURL(blob);
-      setSemesterSamplePreview({ semester: Number(semester), subject: firstSubject, url });
+      setSemesterSamplePreview({
+        semester: Number(semester),
+        subject: firstSubject,
+        url,
+        contentType,
+        fileName: decodeURIComponent(response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`),
+        downloadOnly: response.headers?.["x-preview-download-only"] === "true",
+      });
     } catch (error) {
       console.error("Semester sample preview failed:", error);
-      toast.error(error?.response?.data?.message || error?.message || "Sample PDF open nahi ho paayi.");
+      let message = error?.message || "Sample file open nahi ho paayi.";
+      if (error?.response?.data instanceof Blob) {
+        try {
+          const body = await error.response.data.text();
+          message = JSON.parse(body)?.message || message;
+        } catch { /* retain fallback */ }
+      } else {
+        message = error?.response?.data?.message || message;
+      }
+      toast.error(message);
     } finally {
       setSemesterSampleLoading(false);
     }
@@ -2092,14 +2109,31 @@ const BPharm = () => {
             <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
               <div className="min-w-0">
                 <h3 className="truncate text-sm font-bold text-gray-800 sm:text-base">Semester {semesterSamplePreview.semester} Sample Preview</h3>
-                <p className="truncate text-xs text-gray-500">{semesterSamplePreview.subject} • Unit 1</p>
+                <p className="truncate text-xs text-gray-500">{semesterSamplePreview.subject} • Unit 1 • {semesterSamplePreview.fileName}</p>
               </div>
-              <button type="button" onClick={closeSemesterSamplePreview} className="rounded-lg bg-gray-100 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-200">Close</button>
+              <div className="flex shrink-0 items-center gap-2">
+                {semesterSamplePreview.downloadOnly && (
+                  <a href={semesterSamplePreview.url} download={semesterSamplePreview.fileName} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">Download</a>
+                )}
+                <button type="button" onClick={closeSemesterSamplePreview} className="rounded-lg bg-gray-100 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-200">Close</button>
+              </div>
             </div>
-            <iframe title={`Semester ${semesterSamplePreview.semester} sample PDF`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
+            {semesterSamplePreview.downloadOnly ? (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-gray-50 p-6 text-center">
+                <FileText className="h-12 w-12 text-blue-500" />
+                <p className="text-sm font-semibold text-gray-800">This file type cannot be displayed in the browser.</p>
+                <a href={semesterSamplePreview.url} download={semesterSamplePreview.fileName} className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Download and Open File</a>
+              </div>
+            ) : semesterSamplePreview.contentType?.startsWith("image/") ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-gray-100 p-3">
+                <img src={semesterSamplePreview.url} alt={semesterSamplePreview.fileName} className="max-h-full max-w-full object-contain" />
+              </div>
+            ) : (
+              <iframe title={`Semester ${semesterSamplePreview.semester} sample file`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
+            )}
             <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-center">
-              <p className="text-sm font-bold text-gray-800">Unlock Full PDF</p>
-              <p className="mt-1 text-xs text-gray-500">First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF.</p>
+              <p className="text-sm font-bold text-gray-800">{semesterSamplePreview.contentType === "application/pdf" ? "Unlock Full PDF" : "Sample File Preview"}</p>
+              <p className="mt-1 text-xs text-gray-500">{semesterSamplePreview.contentType === "application/pdf" ? "First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF." : "Preview is showing the first subject's uploaded file for this semester. Unsupported formats can be downloaded and opened with a compatible app."}</p>
             </div>
           </div>
         </div>
@@ -2107,8 +2141,40 @@ const BPharm = () => {
     </div>
   );
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  
+
+
+
+
+
+
+
 };
-
-
 
 export default BPharm;
