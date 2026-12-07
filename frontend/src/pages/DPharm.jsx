@@ -166,6 +166,8 @@ const DPharm = () => {
   const [directFiles, setDirectFiles] = useState([]);
   const [isDirectLoading, setIsDirectLoading] = useState(false);
   const [directError, setDirectError] = useState("");
+  const [yearSamplePreview, setYearSamplePreview] = useState(null);
+  const [yearSampleLoading, setYearSampleLoading] = useState(false);
 
   const contentRequestIdRef = useRef(0);
   const contentAbortControllerRef = useRef(null);
@@ -1321,6 +1323,64 @@ const DPharm = () => {
     }
   };
 
+  // ========== YEAR-WISE SAMPLE PREVIEW ==========
+  const closeYearSamplePreview = () => {
+    setYearSamplePreview((current) => {
+      if (current?.url) URL.revokeObjectURL(current.url);
+      return null;
+    });
+  };
+
+  const handleYearSamplePreview = async (year) => {
+    if (!selectedCategory || !selectedLanguage || !year) return;
+
+    setYearSampleLoading(true);
+    try {
+      const params = {
+        course: "D.Pharm",
+        category: selectedCategory,
+        language: selectedLanguage,
+      };
+
+      if (selectedCategory === "Notes") {
+        const firstSubject = DPHARM_SUBJECTS[Number(year)]?.[0];
+        if (!firstSubject) throw new Error("First subject is not configured for this year.");
+        params.subject = firstSubject;
+        params.unit = 1;
+      }
+
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/semester-sample/${year}`,
+        { params, responseType: "blob", timeout: 30000 }
+      );
+
+      const contentType = String(response.headers["content-type"] || response.data?.type || "application/octet-stream").toLowerCase();
+      const fileName = response.headers["x-preview-file-name"] || `DPharm-${selectedCategory}-Year-${year}`;
+      const blob = new Blob([response.data], { type: contentType });
+      const url = URL.createObjectURL(blob);
+      setYearSamplePreview({
+        url,
+        contentType,
+        fileName,
+        year,
+        category: selectedCategory,
+        language: selectedLanguage,
+        text: contentType.includes("text/") || contentType.includes("json"),
+      });
+    } catch (error) {
+      let message = error.response?.data?.message;
+      if (!message && error.response?.data instanceof Blob) {
+        try {
+          const payload = JSON.parse(await error.response.data.text());
+          message = payload.message;
+        } catch (_) {}
+      }
+      toast.error(message || error.message || "Sample preview load nahi ho paaya.");
+    } finally {
+      setYearSampleLoading(false);
+    }
+  };
+
   // ========== RENDER CATEGORY STEP ==========
   const renderCategoryStep = () => {
     return (
@@ -1619,6 +1679,18 @@ const DPharm = () => {
 
                     <div className={`mt-2 sm:mt-3 h-0.5 w-8 sm:w-16 bg-gradient-to-r ${colors.gradient} mx-auto rounded-full transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 origin-center`}></div>
                     <div className="mt-1 sm:mt-3 text-[9px] sm:text-sm font-['Inter'] font-medium text-gray-400">{DPHARM_SUBJECTS[year]?.length || 0} Sub</div>
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleYearSamplePreview(year);
+                      }}
+                      disabled={yearSampleLoading}
+                      className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-full border border-blue-200 bg-white/90 px-3 py-1.5 text-[10px] sm:text-xs font-bold text-blue-700 shadow-sm transition hover:bg-blue-50 disabled:opacity-50"
+                    >
+                      <Eye size={13} />
+                      {yearSampleLoading ? "Loading..." : "Preview Sample"}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -2222,6 +2294,38 @@ const DPharm = () => {
           error: { duration: 4000, style: { background: "#ef4444", color: "#fff" } },
         }}
       />
+
+      {yearSamplePreview && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-3 sm:p-6">
+          <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 sm:px-6">
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-extrabold text-gray-900 sm:text-lg">D.Pharm Year {yearSamplePreview.year} - {yearSamplePreview.category}</h3>
+                <p className="text-xs text-gray-500">{yearSamplePreview.language} · Sample Preview · {yearSamplePreview.fileName}</p>
+              </div>
+              <button type="button" onClick={closeYearSamplePreview} className="rounded-full px-3 py-1 text-2xl text-gray-500 hover:bg-gray-100" aria-label="Close preview">×</button>
+            </div>
+            <div className="min-h-[55vh] flex-1 overflow-auto bg-gray-100">
+              {yearSamplePreview.contentType.includes("pdf") ? (
+                <iframe title="D.Pharm sample PDF preview" src={yearSamplePreview.url} className="h-[70vh] w-full bg-white" />
+              ) : yearSamplePreview.contentType.startsWith("image/") ? (
+                <div className="flex min-h-[55vh] items-center justify-center p-4"><img src={yearSamplePreview.url} alt="Sample preview" className="max-h-[68vh] max-w-full object-contain" /></div>
+              ) : yearSamplePreview.text ? (
+                <iframe title="D.Pharm text sample preview" src={yearSamplePreview.url} sandbox="" className="h-[70vh] w-full bg-white" />
+              ) : (
+                <div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 p-6 text-center">
+                  <FileText size={42} className="text-gray-400" />
+                  <p className="font-semibold text-gray-700">Is file type ka safe browser preview available nahi hai.</p>
+                  <p className="text-sm text-gray-500">Admin se PDF, TXT, JSON ya image format mein sample upload karwayein.</p>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end border-t border-gray-200 px-4 py-3">
+              <button type="button" onClick={closeYearSamplePreview} className="rounded-xl bg-gray-900 px-5 py-2 text-sm font-semibold text-white hover:bg-gray-700">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {purchaseConfirmation && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
