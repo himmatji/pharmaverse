@@ -1144,6 +1144,33 @@ const MPharm = () => {
     }
   };
 
+  // Public sample preview: first uploaded file for the selected M.Pharm branch/category/semester.
+  const handleSemesterSamplePreview = async (semester) => {
+    if (!selectedBranch || !selectedCategory) return;
+    const subject = selectedCategory === "Notes"
+      ? (MPHARM_SUBJECTS[selectedBranch]?.[Number(semester)] || [])[0]
+      : "";
+    setPreviewLoading(true);
+    try {
+      const response = await axios.get(`${API_BASE}/api/admin/public/mpharm-semester-sample/${semester}`, {
+        params: { category: selectedCategory, specialization: selectedBranch, subject },
+        responseType: "blob",
+      });
+      const blob = response.data;
+      if (!blob || !blob.size) throw new Error("Sample file empty hai.");
+      const fileName = response.headers?.["x-preview-file-name"] || `MPharm-Semester-${semester}-Sample.pdf`;
+      const blobUrl = URL.createObjectURL(blob);
+      setPreviewFile({ url: blobUrl, type: "pdf", name: fileName });
+    } catch (error) {
+      console.error("M.Pharm sample preview failed:", error);
+      toast.error(error.response?.status === 404
+        ? "Is semester ka sample upload nahi mila."
+        : "Sample preview load nahi ho paaya.");
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
   const closePreview = () => {
     setPreviewFile((current) => {
       if (current?.url) URL.revokeObjectURL(current.url);
@@ -1558,6 +1585,19 @@ const MPharm = () => {
                           </div>
                         )}
                       </>
+                    )}
+                    {isAvailable && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleSemesterSamplePreview(sem);
+                        }}
+                        disabled={previewLoading}
+                        className="relative z-20 mt-3 inline-flex items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-600 px-2.5 py-1.5 text-[8px] sm:text-xs font-bold text-white shadow-md hover:from-sky-600 hover:to-indigo-700 disabled:opacity-60"
+                      >
+                        <Eye size={12} /> Preview Sample
+                      </button>
                     )}
                   </div>
                 </div>

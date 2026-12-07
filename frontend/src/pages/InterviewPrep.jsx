@@ -44,6 +44,8 @@ const InterviewPrep = () => {
   const [priceLoading, setPriceLoading] = useState(true);
   const [interviewDuration, setInterviewDuration] = useState("");
   const [showPaymentSummary, setShowPaymentSummary] = useState(false);
+  const [sampleLoading, setSampleLoading] = useState(false);
+  const [samplePreviewUrl, setSamplePreviewUrl] = useState("");
 
   /* =========================
      SAFE MOBILE / BROWSER BACK
@@ -240,6 +242,65 @@ const InterviewPrep = () => {
       return;
     }
     setShowPaymentSummary(true);
+  };
+
+  // Free sample preview: first uploaded Interview Material PDF, with only
+  // its first two pages visible. Remaining pages are replaced by locked pages.
+  const handleInterviewSamplePreview = async () => {
+    setSampleLoading(true);
+    try {
+      const listResponse = await axios.get(
+        `${API_BASE}/api/admin/public/interview-pdfs`,
+        { timeout: 15000 }
+      );
+      const materials = Array.isArray(listResponse?.data)
+        ? listResponse.data
+        : Array.isArray(listResponse?.data?.data)
+          ? listResponse.data.data
+          : Array.isArray(listResponse?.data?.pdfs)
+            ? listResponse.data.pdfs
+            : [];
+      const firstMaterial = materials[materials.length - 1];
+      if (!firstMaterial?._id) {
+        throw new Error("Abhi Interview Material ka sample available nahi hai.");
+      }
+
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/sample/interview-pdf/${firstMaterial._id}`,
+        { responseType: "blob", timeout: 60000, headers: { Accept: "application/pdf" } }
+      );
+      const contentType = response.headers?.["content-type"] || "application/pdf";
+      const blob = new Blob([response.data], { type: contentType });
+      if (contentType.includes("application/json")) {
+        const body = await blob.text();
+        let message = "Sample preview open nahi ho paaya.";
+        try { message = JSON.parse(body)?.message || message; } catch { /* keep fallback */ }
+        throw new Error(message);
+      }
+      const url = URL.createObjectURL(blob);
+      setSamplePreviewUrl((current) => {
+        if (current) URL.revokeObjectURL(current);
+        return url;
+      });
+    } catch (err) {
+      console.error("Interview sample preview error:", err);
+      let message = err?.message || "Sample preview open nahi ho paaya.";
+      if (err?.response?.data instanceof Blob) {
+        try { message = JSON.parse(await err.response.data.text())?.message || message; } catch { /* keep fallback */ }
+      } else {
+        message = err?.response?.data?.message || message;
+      }
+      toast.error(message);
+    } finally {
+      setSampleLoading(false);
+    }
+  };
+
+  const closeInterviewSamplePreview = () => {
+    setSamplePreviewUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return "";
+    });
   };
 
   const fetchProtectedFile = async (item, mode) => {
@@ -1042,9 +1103,35 @@ const InterviewPrep = () => {
               {buying ? <Loader2 size={20} className="animate-spin" /> : <Unlock size={20} />}
               {buying ? "Please wait..." : "Unlock All PDFs"}
             </button>
+            <button
+              type="button"
+              onClick={handleInterviewSamplePreview}
+              disabled={sampleLoading}
+              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-sky-200 bg-white px-6 py-3 text-sm font-['Inter'] font-bold text-sky-700 shadow-sm transition-all hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {sampleLoading ? <Loader2 size={18} className="animate-spin" /> : <Eye size={18} />}
+              {sampleLoading ? "Loading Sample..." : "Preview Sample"}
+            </button>
             <p className="mt-3 text-xs text-slate-400">
               Secure one-time payment · All PDFs unlock after verification
             </p>
+          </div>
+        </div>
+      )}
+
+      {samplePreviewUrl && (
+        <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-5">
+          <div className="flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
+              <div>
+                <h3 className="font-bold text-gray-900">Interview Material — Sample Preview</h3>
+                <p className="text-xs text-gray-500">First 2 pages are visible; remaining pages are locked</p>
+              </div>
+              <button type="button" onClick={closeInterviewSamplePreview} className="rounded-full p-2 text-gray-500 hover:bg-gray-100" aria-label="Close sample preview">
+                <X size={21} />
+              </button>
+            </div>
+            <iframe title="Interview Material sample preview" src={samplePreviewUrl} className="min-h-0 w-full flex-1 bg-gray-100" />
           </div>
         </div>
       )}

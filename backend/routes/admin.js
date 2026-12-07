@@ -5603,6 +5603,94 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
 });
 
 /* =========================================================
+   PUBLIC PHARM.D YEAR SAMPLE PREVIEW
+   First 2 PDF pages are visible; remaining pages are locked placeholders.
+   Public sample only: does not grant paid content access.
+========================================================= */
+router.get("/public/pharmd-year-sample/:year", async (req, res) => {
+  try {
+    const year = Number(req.params.year);
+    const category = String(req.query.category || "").trim();
+    const subject = String(req.query.subject || "").trim();
+    if (!Number.isInteger(year) || year < 1 || year > 6 ||
+        !["Notes", "Exam Crash Course", "PYQs"].includes(category)) {
+      return res.status(400).json({ success: false, message: "Invalid Pharm.D sample request" });
+    }
+
+    const yearValues = [String(year), year, `${year} Year`, `Year ${year}`,
+      year === 1 ? "1st Year" : year === 2 ? "2nd Year" : year === 3 ? "3rd Year" : `${year}th Year`];
+    const filter = {
+      course: { $regex: /^Pharm\.D$/i },
+      category: { $regex: `^${category.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" },
+      $or: [{ year: { $in: yearValues } }, { semester: year }]
+    };
+    if (category === "Notes") {
+      if (!subject) return res.status(400).json({ success: false, message: "Subject is required for Notes sample" });
+      filter.subject = { $regex: `^${subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" };
+      filter.unit = 1;
+      filter.isDirectFile = { $ne: true };
+    } else {
+      filter.isDirectFile = true;
+    }
+
+    const material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
+    if (!material) return res.status(404).json({ success: false, message: "Pharm.D sample not found" });
+
+    let sourceBuffer;
+    if (material.filePath) {
+      const resolved = path.resolve(material.filePath);
+      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
+      if (!resolved.startsWith(allowedRoot + path.sep) || !fs.existsSync(resolved)) {
+        return res.status(404).json({ success: false, message: "Sample file not found" });
+      }
+      sourceBuffer = fs.readFileSync(resolved);
+    } else if (material.fileData) {
+      const match = String(material.fileData).match(/^data:([^;]+);base64,(.+)$/);
+      if (!match) return res.status(415).json({ success: false, message: "Sample file format unsupported" });
+      sourceBuffer = Buffer.from(match[2], "base64");
+    } else {
+      return res.status(404).json({ success: false, message: "Sample file data missing" });
+    }
+
+    const mime = String(material.fileType || "").toLowerCase();
+    const name = String(material.fileName || "").toLowerCase();
+    if (!mime.includes("pdf") && !name.endsWith(".pdf")) {
+      return res.status(415).json({ success: false, message: "Sample preview currently supports PDF files only" });
+    }
+
+    const sourcePdf = await PDFDocument.load(sourceBuffer);
+    const outputPdf = await PDFDocument.create();
+    const pages = sourcePdf.getPages();
+    const visibleCount = Math.min(2, pages.length);
+    const copied = await outputPdf.copyPages(sourcePdf, pages.slice(0, visibleCount));
+    copied.forEach((page) => outputPdf.addPage(page));
+    const regularFont = await outputPdf.embedFont(StandardFonts.Helvetica);
+    const boldFont = await outputPdf.embedFont(StandardFonts.HelveticaBold);
+    for (let index = visibleCount; index < pages.length; index += 1) {
+      const page = outputPdf.addPage([595.28, 841.89]);
+      const label = "CONTENT LOCKED";
+      const size = 24;
+      const width = boldFont.widthOfTextAtSize(label, size);
+      page.drawText(label, { x: (595.28 - width) / 2, y: 430, size, font: boldFont, color: rgb(0.45, 0.48, 0.54) });
+      const sub = "Unlock this year to view the full PDF";
+      const subWidth = regularFont.widthOfTextAtSize(sub, 11);
+      page.drawText(sub, { x: (595.28 - subWidth) / 2, y: 395, size: 11, font: regularFont, color: rgb(0.55, 0.58, 0.63) });
+    }
+    const outputBytes = await outputPdf.save();
+    const safeName = String(material.fileName || `PharmD-Year-${year}-Sample.pdf`).replace(/[\r\n\"]/g, "").trim();
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Length", outputBytes.length);
+    res.setHeader("X-Preview-File-Name", safeName);
+    res.setHeader("Access-Control-Expose-Headers", "X-Preview-File-Name");
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    return res.end(Buffer.from(outputBytes));
+  } catch (error) {
+    console.error("Pharm.D year sample preview error:", error);
+    return res.status(500).json({ success: false, message: "Failed to create Pharm.D sample preview" });
+  }
+});
+
+/* =========================================================
    PUBLIC PREVIEW
 ========================================================= */
 
@@ -6489,6 +6577,15 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
 /* =========================================================
    FINAL EXPORT
 ========================================================= */
+
+
+
+
+
+
+
+
+
 
 
 

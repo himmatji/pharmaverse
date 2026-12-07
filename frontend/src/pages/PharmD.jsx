@@ -826,6 +826,37 @@ const PharmD = () => {
     }
   };
 
+  // Public sample preview: first matching Pharm.D file for the selected year/category.
+  // This endpoint is public and does not unlock or alter paid access.
+  const handlePharmDSamplePreview = async (year) => {
+    if (!selectedCategory) return;
+    const subject = selectedCategory === "Notes"
+      ? (PHARMD_SUBJECTS[Number(year)] || [])[0] || ""
+      : "";
+    try {
+      toast.loading("Loading sample preview...", { id: "pharmd-sample-preview" });
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/pharmd-year-sample/${year}`,
+        { params: { category: selectedCategory, subject }, responseType: "blob" }
+      );
+      if (!response.data || !response.data.size) throw new Error("Sample file empty hai.");
+      const blobUrl = URL.createObjectURL(response.data);
+      const previewWindow = window.open(blobUrl, "_blank", "noopener,noreferrer");
+      if (!previewWindow) {
+        URL.revokeObjectURL(blobUrl);
+        toast.error("Please allow popups to preview the sample.", { id: "pharmd-sample-preview" });
+        return;
+      }
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      toast.success("Sample preview opened.", { id: "pharmd-sample-preview" });
+    } catch (error) {
+      console.error("Pharm.D sample preview failed:", error);
+      toast.error(error.response?.status === 404
+        ? "Is year ka sample upload nahi mila."
+        : "Sample preview load nahi ho paaya.", { id: "pharmd-sample-preview" });
+    }
+  };
+
   // ========== HANDLERS ==========
   const handleCategoryClick = (categoryId) => {
     contentRequestIdRef.current += 1;
@@ -1313,6 +1344,16 @@ const PharmD = () => {
                         <span className="text-[8px] sm:text-xs text-gray-400">Price not set</span>
                       )}
                     </div>
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handlePharmDSamplePreview(yr);
+                      }}
+                      className="relative z-30 mt-2 sm:mt-3 inline-flex items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-600 px-2.5 py-1.5 text-[8px] sm:text-xs font-bold text-white shadow-md hover:from-sky-600 hover:to-indigo-700"
+                    >
+                      <Eye size={12} /> Preview Sample
+                    </button>
                   </div>
                 </div>
               </div>
