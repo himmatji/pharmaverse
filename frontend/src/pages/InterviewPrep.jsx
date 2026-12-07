@@ -260,7 +260,7 @@ const InterviewPrep = () => {
           : Array.isArray(listResponse?.data?.pdfs)
             ? listResponse.data.pdfs
             : [];
-      const firstMaterial = materials[materials.length - 1];
+      const firstMaterial = materials[0];
       if (!firstMaterial?._id) {
         throw new Error("Abhi Interview Material ka sample available nahi hai.");
       }
@@ -1205,6 +1205,10 @@ const InterviewPrep = () => {
 
     </div>
   );
+
+
+
+  
 };
 
 export default InterviewPrep;
