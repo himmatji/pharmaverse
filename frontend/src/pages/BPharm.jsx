@@ -2107,40 +2107,8 @@ const BPharm = () => {
     </div>
   );
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  
-
-
-
-
-
-
-
 };
+
+
 
 export default BPharm;
