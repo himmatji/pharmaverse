@@ -1208,6 +1208,15 @@ const InterviewPrep = () => {
               
             </div>
 
+            {!priceLoading && interviewPrice && (
+              <p className="mt-3 text-xs sm:text-sm text-slate-500">
+                <span className="font-semibold text-slate-700">Access duration:</span>{" "}
+                {interviewPrice.finalPrice <= 0
+                  ? "Free access"
+                  : interviewDuration || "Duration not configured"}
+              </p>
+            )}
+
             <button
               type="button"
               onClick={handleBuyInterviewMaterial}
