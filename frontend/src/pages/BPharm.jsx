@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import toast, { Toaster } from "react-hot-toast";
 
 import bannerImg from "../assets/pharmacy-lab student.jpeg";
@@ -137,6 +139,123 @@ const BPHARM_SUBJECTS = {
   8: ["Ethical Considerations and Translational Applications of AI in Pharmacy", "Clinical Pharmacotherapeutics", "Industrial Pharmacy and Facility Design", "Pharmaceutical Management", "Sterile Dosage Forms and Novel Drug Delivery System", "Pharmaceutical Packaging", "Supply Chain Management", "Industrial Safety and Waste Management", "Traditional Healing Practices of India", "Futuristic Pharma through AR/VR: Pharma 4.0", "Herbal Cosmetics for Industry Perspective"],
 };
 
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+
+// Renders PDF pages inside the page instead of relying on the device's
+// built-in PDF handler (which is inconsistent on mobile browsers).
+const PdfCanvasPreview = ({ url }) => {
+  const containerRef = useRef(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    let loadingTask = null;
+    let pdfDocument = null;
+    const renderTasks = [];
+    const container = containerRef.current;
+
+    const renderPdf = async () => {
+      if (!container || !url) return;
+      container.replaceChildren();
+      setLoading(true);
+      setError("");
+
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`PDF request failed (${response.status})`);
+
+        const buffer = await response.arrayBuffer();
+        const signature = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(5, buffer.byteLength)));
+        if (signature !== "%PDF-") {
+          throw new Error("Server ne valid PDF data nahi bheja. Original PDF dobara upload karein.");
+        }
+
+        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        pdfDocument = await loadingTask.promise;
+        if (cancelled) return;
+
+        for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber += 1) {
+          if (cancelled) return;
+
+          const page = await pdfDocument.getPage(pageNumber);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const availableWidth = Math.max(280, (container.clientWidth || window.innerWidth) - 20);
+          const scale = Math.min(1.6, availableWidth / baseViewport.width);
+          const viewport = page.getViewport({ scale });
+          const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+
+          const pageWrapper = document.createElement("div");
+          pageWrapper.style.width = "100%";
+          pageWrapper.style.display = "flex";
+          pageWrapper.style.justifyContent = "center";
+          pageWrapper.style.padding = "10px 0";
+          pageWrapper.style.marginBottom = "12px";
+          pageWrapper.style.background = "#e5e7eb";
+
+          const canvas = document.createElement("canvas");
+          const context = canvas.getContext("2d", { alpha: false });
+          canvas.width = Math.floor(viewport.width * pixelRatio);
+          canvas.height = Math.floor(viewport.height * pixelRatio);
+          canvas.style.width = `${Math.floor(viewport.width)}px`;
+          canvas.style.height = `${Math.floor(viewport.height)}px`;
+          canvas.style.maxWidth = "100%";
+          canvas.style.height = "auto";
+          canvas.style.display = "block";
+          canvas.style.objectFit = "contain";
+          canvas.style.background = "#ffffff";
+          canvas.style.boxShadow = "0 2px 12px rgba(0,0,0,.12)";
+          pageWrapper.appendChild(canvas);
+          container.appendChild(pageWrapper);
+
+          const renderTask = page.render({
+            canvasContext: context,
+            viewport,
+            transform: pixelRatio === 1 ? null : [pixelRatio, 0, 0, pixelRatio, 0, 0],
+          });
+          renderTasks.push(renderTask);
+          await renderTask.promise;
+        }
+
+        if (!cancelled) setLoading(false);
+      } catch (renderError) {
+        if (!cancelled) {
+          console.error("PDF canvas preview error:", renderError);
+          setError(renderError?.message || "PDF preview load nahi ho paayi.");
+          setLoading(false);
+        }
+      }
+    };
+
+    renderPdf();
+
+    return () => {
+      cancelled = true;
+      renderTasks.forEach((task) => {
+        try { task.cancel(); } catch { /* render may already be complete */ }
+      });
+      try { loadingTask?.destroy(); } catch { /* ignore cleanup errors */ }
+      try { pdfDocument?.destroy(); } catch { /* ignore cleanup errors */ }
+      if (container) container.replaceChildren();
+    };
+  }, [url]);
+
+  return (
+    <div className="relative min-h-0 flex-1 overflow-y-auto bg-slate-200 p-2 sm:p-4">
+      {loading && (
+        <div className="sticky top-2 z-10 mx-auto mb-3 w-fit rounded-xl bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow">
+          Loading PDF preview...
+        </div>
+      )}
+      {error ? (
+        <div className="mx-auto mt-6 max-w-xl rounded-xl bg-white p-5 text-center text-sm font-medium text-red-600">
+          {error}
+        </div>
+      ) : null}
+      <div ref={containerRef} className="mx-auto w-full max-w-4xl" />
+    </div>
+  );
+};
 
 const BPharm = () => {
   const location = useLocation();
@@ -2139,14 +2258,10 @@ const BPharm = () => {
               <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-gray-100 p-3">
                 <img src={semesterSamplePreview.url} alt={semesterSamplePreview.fileName} className="max-h-full max-w-full object-contain" />
               </div>
+            ) : semesterSamplePreview.contentType === "application/pdf" ? (
+              <PdfCanvasPreview url={semesterSamplePreview.url} />
             ) : (
-              <iframe
-                title={`Semester ${semesterSamplePreview.semester} sample file`}
-                src={semesterSamplePreview.url}
-                className="min-h-0 w-full flex-1 bg-gray-100"
-                style={{ border: 0 }}
-                allow="fullscreen"
-              />
+              <iframe title={`Semester ${semesterSamplePreview.semester} sample file`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
             )}
             <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-center">
               <p className="text-sm font-bold text-gray-800">{semesterSamplePreview.contentType === "application/pdf" ? "Unlock Full PDF" : "Sample File Preview"}</p>
@@ -2192,6 +2307,20 @@ const BPharm = () => {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+  
 };
 
 export default BPharm;
