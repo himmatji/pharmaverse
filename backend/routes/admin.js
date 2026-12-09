@@ -15,6 +15,23 @@ const FreeMaterial = require("../models/FreeMaterial");
 const Notice = require("../models/Notice");
 const Payment = require("../models/Payment");
 const CoursePrice = require("../models/CoursePrice");
+// Backward-compatible schema extension for independently managed access durations.
+if (!CoursePrice.schema.path("contentDurations")) {
+  CoursePrice.schema.add({
+    contentDurations: [{
+      course: { type: String, required: true },
+      category: { type: String, required: true },
+      semester: { type: String, default: "" },
+      year: { type: String, default: "" },
+      language: { type: String, default: "" },
+      specialization: { type: String, default: "" },
+      durationValue: { type: Number, required: true, min: 0.001 },
+      durationUnit: { type: String, enum: ["minutes", "hours", "days", "months", "years"], required: true },
+      updatedAt: { type: Date, default: Date.now },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }
+    }]
+  });
+}
 const InterviewMaterial = require("../models/InterviewMaterial");
 const PushSubscription = require("../models/PushSubscription");
 const webpush = require("web-push");
@@ -3946,23 +3963,9 @@ router.get(
             createdAt: -1
           });
 
-      const usersWithPurchaseCounts = users.map((user) => {
-        const userData = user.toObject();
-        const purchasedItems = Array.isArray(userData.purchasedItems)
-          ? userData.purchasedItems
-          : [];
-
-        // Each distinct course-content purchase represents one purchased subject/course.
-        userData.purchasedCourseCount = purchasedItems.filter((item) =>
-          String(item?.productType || "").toLowerCase() === "course-content"
-        ).length;
-
-        return userData;
-      });
-
       return res.json({
         success: true,
-        data: usersWithPurchaseCounts
+        data: users
       });
 
     } catch (error) {
@@ -4317,13 +4320,11 @@ const adminCanManageContentPrice = (admin, contentPrice) => {
 // =========================================================
 const normalizeContentDurations = (input) => {
   if (!Array.isArray(input)) return { error: "contentDurations must be an array" };
-  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD", "Interview Material"];
-  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs", "Interview Material"];
+  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD"];
+  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs"];
   const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
-  const legacyUnits = { years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" };
   const seen = new Set();
   const value = [];
-
   for (const raw of input) {
     const item = raw || {};
     const course = String(item.course || "").trim();
@@ -4333,40 +4334,29 @@ const normalizeContentDurations = (input) => {
     const language = String(item.language || "").trim().toLowerCase();
     const specialization = String(item.specialization || "").trim();
     const parts = {};
-    fields.forEach((field) => {
-      const rawValue = item[field];
-      parts[field] = rawValue === "" || rawValue === null || rawValue === undefined ? 0 : Number(rawValue);
-    });
+    fields.forEach((field) => { parts[field] = Number(item[field] ?? 0); });
 
-    // Migrate older one-value records without discarding their configured duration.
+    // Backward compatibility for clients still sending a single value/unit.
     if (fields.every((field) => parts[field] === 0) && item.durationValue !== undefined) {
-      const legacyField = legacyUnits[String(item.durationUnit || "").trim().toLowerCase()];
+      const legacyUnit = String(item.durationUnit || "").trim().toLowerCase();
+      const legacyField = ({ years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" })[legacyUnit];
       if (legacyField) parts[legacyField] = Number(item.durationValue);
     }
 
     const numbers = fields.map((field) => parts[field]);
-    // Admin may set any non-negative duration: whole numbers, decimals,
-    // very small/large values, or zero in every field. No minimum/maximum
-    // duration is imposed here; only non-numeric and negative values are rejected.
     if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
-        numbers.some((number) => !Number.isFinite(number) || number < 0)) {
-      return { error: "Invalid duration. Enter valid non-negative numbers in Years, Months, Days, Hours or Minutes." };
+        numbers.some((number) => !Number.isFinite(number) || number < 0) ||
+        !numbers.some((number) => number > 0)) {
+      return { error: "Invalid duration. Enter any non-negative number in Years, Months, Days, Hours or Minutes, and set at least one value above zero." };
     }
-
-    if (course === "Interview Material") {
-      if (category !== "Interview Material" || semester || year || language || specialization) {
-        return { error: "Interview Material duration must use the global All Materials identity." };
-      }
-    } else if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
+    if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
         (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||
         (course === "D.Pharm" && !["hindi", "english"].includes(language)) ||
         (course !== "D.Pharm" && language) ||
         (course === "M.Pharm" && !specialization) ||
-        (course !== "M.Pharm" && specialization) ||
-        (course !== "D.Pharm" && course !== "M.Pharm" && !["B.Pharm", "M.Pharm", "PhD", "D.Pharm", "Pharm.D"].includes(course))) {
+        (course !== "M.Pharm" && specialization)) {
       return { error: `Invalid semester/year/language/specialization identity for ${course}` };
     }
-
     const key = [course, category, semester, year, language, specialization].join("::");
     if (seen.has(key)) return { error: "Duplicate duration identity found" };
     seen.add(key);
@@ -5413,6 +5403,293 @@ const sendStoredFile = async (
 
 
 /* =========================================================
+   B.PHARM SEMESTER SAMPLE PREVIEW
+   Public sample endpoint: only the first two original pages are returned.
+   All later pages are replaced with locked placeholder pages, so the
+   original full PDF is never delivered by this preview endpoint.
+   Existing preview/download/payment routes remain unchanged.
+========================================================= */
+
+router.get("/public/semester-sample/:semester", async (req, res) => {
+  try {
+    const selectedNumber = Number(req.params.semester);
+    const course = String(req.query.course || "B.Pharm").trim();
+    const category = String(req.query.category || "").trim();
+    const subject = String(req.query.subject || "").trim();
+    const language = String(req.query.language || "").trim();
+
+    const isBPharm = /^B\.Pharm$/i.test(course);
+    const isDPharm = /^D\.Pharm$/i.test(course);
+
+    if (!Number.isInteger(selectedNumber) || selectedNumber < 1 || selectedNumber > (isDPharm ? 2 : 8)) {
+      return res.status(400).json({ success: false, message: "Invalid semester/year" });
+    }
+    if (!isBPharm && !isDPharm) {
+      return res.status(400).json({ success: false, message: "Unsupported course" });
+    }
+    if (!["Notes", "Exam Crash Course", "PYQs"].includes(category)) {
+      return res.status(400).json({ success: false, message: "Invalid preview category" });
+    }
+
+    const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exactRegex = (value) => ({ $regex: `^${escapeRegex(value)}$`, $options: "i" });
+
+    const query = {
+      course: exactRegex(course),
+      category: exactRegex(category)
+    };
+
+    if (isBPharm) {
+      query.semester = selectedNumber;
+      if (category === "Notes") {
+        if (!subject || subject.length > 200) {
+          return res.status(400).json({ success: false, message: "Valid subject is required" });
+        }
+        query.subject = exactRegex(subject);
+        query.unit = 1;
+      } else {
+        query.isDirectFile = true;
+      }
+    } else {
+      const yearLabel = selectedNumber === 1 ? "1st Year" : "2nd Year";
+      const yearValues = selectedNumber === 1
+        ? ["1st Year", "1", "Year 1", 1]
+        : ["2nd Year", "2", "Year 2", 2];
+
+      query.$and = [{
+        $or: [
+          { year: { $in: yearValues } },
+          { semester: selectedNumber }
+        ]
+      }];
+
+      if (category === "Notes") {
+        if (!subject || subject.length > 200) {
+          return res.status(400).json({ success: false, message: "First subject is required for Notes preview" });
+        }
+        if (!["Hindi", "English"].some((value) => value.toLowerCase() === language.toLowerCase())) {
+          return res.status(400).json({ success: false, message: "Language is required" });
+        }
+        query.subject = exactRegex(subject);
+        query.unit = 1;
+        query.language = exactRegex(language);
+      } else {
+        query.isDirectFile = true;
+        if (language) query.language = exactRegex(language);
+      }
+    }
+
+    const note = await Note.findOne(query).sort({ createdAt: 1, _id: 1 });
+    if (!note) {
+      return res.status(404).json({ success: false, message: "Sample file is not available for this year/category yet" });
+    }
+
+    let originalBuffer;
+    let storedMime = String(note.fileType || "").split(";")[0].trim().toLowerCase();
+    let fileName = String(note.fileName || `sample-${selectedNumber}`);
+
+    if (note.isDirectFile && note.filePath) {
+      const resolvedPath = path.resolve(note.filePath);
+      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
+      if (!resolvedPath.startsWith(`${allowedRoot}${path.sep}`)) {
+        return res.status(403).json({ success: false, message: "Invalid file location" });
+      }
+      if (!fs.existsSync(resolvedPath)) {
+        return res.status(404).json({ success: false, message: "Sample file not found on server" });
+      }
+      originalBuffer = fs.readFileSync(resolvedPath);
+    } else {
+      const rawData = String(note.fileData || "");
+      const match = rawData.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        storedMime = match[1].toLowerCase();
+        originalBuffer = Buffer.from(match[2], "base64");
+      } else {
+        originalBuffer = Buffer.from(rawData, "base64");
+      }
+    }
+
+    if (!originalBuffer || !originalBuffer.length) {
+      return res.status(404).json({ success: false, message: "Sample file is empty" });
+    }
+
+    const ext = path.extname(fileName).toLowerCase();
+    const mimeByExtension = {
+      ".pdf": "application/pdf",
+      ".txt": "text/plain",
+      ".json": "application/json",
+      ".js": "text/plain",
+      ".jsx": "text/plain",
+      ".ts": "text/plain",
+      ".tsx": "text/plain",
+      ".css": "text/plain",
+      ".html": "text/plain",
+      ".xml": "text/plain",
+      ".csv": "text/csv",
+      ".md": "text/markdown",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".webp": "image/webp",
+      ".gif": "image/gif"
+    };
+    const mime = mimeByExtension[ext] || storedMime || "application/octet-stream";
+    const safeName = fileName.replace(/[\r\n"]/g, "_");
+
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Preview-File-Name", encodeURIComponent(safeName));
+
+    if (mime === "application/pdf" || ext === ".pdf") {
+      const originalPdf = await PDFDocument.load(originalBuffer);
+      const totalPages = originalPdf.getPageCount();
+      if (totalPages < 1) return res.status(400).json({ success: false, message: "PDF has no pages" });
+
+      const previewPdf = await PDFDocument.create();
+      const visiblePageCount = Math.min(2, totalPages);
+      const copiedPages = await previewPdf.copyPages(originalPdf, Array.from({ length: visiblePageCount }, (_, index) => index));
+      copiedPages.forEach((page) => previewPdf.addPage(page));
+      const font = await previewPdf.embedFont(StandardFonts.HelveticaBold);
+
+      for (let pageIndex = visiblePageCount; pageIndex < totalPages; pageIndex += 1) {
+        const { width, height } = originalPdf.getPage(pageIndex).getSize();
+        const page = previewPdf.addPage([width, height]);
+        page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(0.94, 0.95, 0.98) });
+        const heading = "CONTENT LOCKED";
+        const subheading = "Unlock Full PDF to view this page";
+        page.drawText(heading, {
+          x: Math.max(30, (width - font.widthOfTextAtSize(heading, 22)) / 2),
+          y: height / 2 + 14, size: 22, font, color: rgb(0.30, 0.34, 0.44)
+        });
+        page.drawText(subheading, {
+          x: Math.max(30, (width - font.widthOfTextAtSize(subheading, 12)) / 2),
+          y: height / 2 - 16, size: 12, font, color: rgb(0.43, 0.46, 0.54)
+        });
+      }
+
+      const previewBytes = await previewPdf.save();
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+      res.setHeader("X-Preview-Pages", String(visiblePageCount));
+      res.setHeader("X-Total-Pages", String(totalPages));
+      return res.send(Buffer.from(previewBytes));
+    }
+
+    if (mime.startsWith("image/")) {
+      res.setHeader("Content-Type", mime);
+      res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+      return res.send(originalBuffer);
+    }
+
+    const textExtensions = [".txt", ".json", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".xml", ".csv", ".md"];
+    if (textExtensions.includes(ext) || mime.startsWith("text/") || mime === "application/json") {
+      const textPreview = originalBuffer.toString("utf8").slice(0, 20000);
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Content-Disposition", `inline; filename="${safeName}.preview.txt"`);
+      return res.send(textPreview);
+    }
+
+    return res.status(415).json({
+      success: false,
+      message: "Safe browser preview is not supported for this file type. Please upload a PDF, TXT, JSON or image sample."
+    });
+  } catch (error) {
+    console.error("Semester/year sample preview error:", error);
+    return res.status(500).json({ success: false, message: "Unable to generate sample preview" });
+  }
+});
+
+/* =========================================================
+   PUBLIC PHARM.D YEAR SAMPLE PREVIEW
+   First 2 PDF pages are visible; remaining pages are locked placeholders.
+   Public sample only: does not grant paid content access.
+========================================================= */
+router.get("/public/pharmd-year-sample/:year", async (req, res) => {
+  try {
+    const year = Number(req.params.year);
+    const category = String(req.query.category || "").trim();
+    const subject = String(req.query.subject || "").trim();
+    if (!Number.isInteger(year) || year < 1 || year > 6 ||
+        !["Notes", "Exam Crash Course", "PYQs"].includes(category)) {
+      return res.status(400).json({ success: false, message: "Invalid Pharm.D sample request" });
+    }
+
+    const yearValues = [String(year), year, `${year} Year`, `Year ${year}`,
+      year === 1 ? "1st Year" : year === 2 ? "2nd Year" : year === 3 ? "3rd Year" : `${year}th Year`];
+    const filter = {
+      course: { $regex: /^Pharm\.D$/i },
+      category: { $regex: `^${category.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" },
+      $or: [{ year: { $in: yearValues } }, { semester: year }]
+    };
+    if (category === "Notes") {
+      if (!subject) return res.status(400).json({ success: false, message: "Subject is required for Notes sample" });
+      filter.subject = { $regex: `^${subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" };
+      filter.unit = 1;
+      filter.isDirectFile = { $ne: true };
+    } else {
+      filter.isDirectFile = true;
+    }
+
+    const material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
+    if (!material) return res.status(404).json({ success: false, message: "Pharm.D sample not found" });
+
+    let sourceBuffer;
+    if (material.filePath) {
+      const resolved = path.resolve(material.filePath);
+      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
+      if (!resolved.startsWith(allowedRoot + path.sep) || !fs.existsSync(resolved)) {
+        return res.status(404).json({ success: false, message: "Sample file not found" });
+      }
+      sourceBuffer = fs.readFileSync(resolved);
+    } else if (material.fileData) {
+      const match = String(material.fileData).match(/^data:([^;]+);base64,(.+)$/);
+      if (!match) return res.status(415).json({ success: false, message: "Sample file format unsupported" });
+      sourceBuffer = Buffer.from(match[2], "base64");
+    } else {
+      return res.status(404).json({ success: false, message: "Sample file data missing" });
+    }
+
+    const mime = String(material.fileType || "").toLowerCase();
+    const name = String(material.fileName || "").toLowerCase();
+    if (!mime.includes("pdf") && !name.endsWith(".pdf")) {
+      return res.status(415).json({ success: false, message: "Sample preview currently supports PDF files only" });
+    }
+
+    const sourcePdf = await PDFDocument.load(sourceBuffer);
+    const outputPdf = await PDFDocument.create();
+    const pages = sourcePdf.getPages();
+    const visibleCount = Math.min(2, pages.length);
+    const copied = await outputPdf.copyPages(sourcePdf, pages.slice(0, visibleCount));
+    copied.forEach((page) => outputPdf.addPage(page));
+    const regularFont = await outputPdf.embedFont(StandardFonts.Helvetica);
+    const boldFont = await outputPdf.embedFont(StandardFonts.HelveticaBold);
+    for (let index = visibleCount; index < pages.length; index += 1) {
+      const page = outputPdf.addPage([595.28, 841.89]);
+      const label = "CONTENT LOCKED";
+      const size = 24;
+      const width = boldFont.widthOfTextAtSize(label, size);
+      page.drawText(label, { x: (595.28 - width) / 2, y: 430, size, font: boldFont, color: rgb(0.45, 0.48, 0.54) });
+      const sub = "Unlock this year to view the full PDF";
+      const subWidth = regularFont.widthOfTextAtSize(sub, 11);
+      page.drawText(sub, { x: (595.28 - subWidth) / 2, y: 395, size: 11, font: regularFont, color: rgb(0.55, 0.58, 0.63) });
+    }
+    const outputBytes = await outputPdf.save();
+    const safeName = String(material.fileName || `PharmD-Year-${year}-Sample.pdf`).replace(/[\r\n\"]/g, "").trim();
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Length", outputBytes.length);
+    res.setHeader("X-Preview-File-Name", safeName);
+    res.setHeader("Access-Control-Expose-Headers", "X-Preview-File-Name");
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    return res.end(Buffer.from(outputBytes));
+  } catch (error) {
+    console.error("Pharm.D year sample preview error:", error);
+    return res.status(500).json({ success: false, message: "Failed to create Pharm.D sample preview" });
+  }
+});
+
+/* =========================================================
    PUBLIC PREVIEW
 ========================================================= */
 
@@ -5860,6 +6137,107 @@ router.get(
   }
 );
 
+// Public: free Interview Material sample preview.
+// Returns only the first two original pages; every later page is replaced
+// with a locked placeholder. This route intentionally does not require login
+// or payment and does not change the protected full preview/download routes.
+router.get("/public/sample/interview-pdf/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid interview PDF ID" });
+    }
+
+    const material = await InterviewMaterial.findById(id).select("fileData fileType fileName");
+    if (!material || !material.fileData) {
+      return res.status(404).json({ success: false, message: "Interview PDF not found" });
+    }
+
+    const rawData = String(material.fileData);
+    const match = rawData.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) {
+      return res.status(415).json({ success: false, message: "Stored Interview PDF format is invalid" });
+    }
+
+    const mimeType = String(match[1] || material.fileType || "").toLowerCase();
+    const fileName = String(material.fileName || "interview-sample.pdf");
+    if (!mimeType.includes("pdf") && !fileName.toLowerCase().endsWith(".pdf")) {
+      return res.status(415).json({ success: false, message: "Sample preview supports PDF files only" });
+    }
+
+    const sourceBuffer = Buffer.from(match[2], "base64");
+    if (!sourceBuffer.length) {
+      return res.status(404).json({ success: false, message: "Interview PDF is empty" });
+    }
+
+    const sourcePdf = await PDFDocument.load(sourceBuffer);
+    const sourcePages = sourcePdf.getPages();
+    if (!sourcePages.length) {
+      return res.status(400).json({ success: false, message: "Interview PDF has no pages" });
+    }
+
+    const samplePdf = await PDFDocument.create();
+    const visiblePageCount = Math.min(2, sourcePages.length);
+    const visiblePages = await samplePdf.copyPages(
+      sourcePdf,
+      Array.from({ length: visiblePageCount }, (_, index) => index)
+    );
+    visiblePages.forEach((page) => samplePdf.addPage(page));
+
+    const regularFont = await samplePdf.embedFont(StandardFonts.Helvetica);
+    const boldFont = await samplePdf.embedFont(StandardFonts.HelveticaBold);
+
+    for (let index = visiblePageCount; index < sourcePages.length; index += 1) {
+      const { width, height } = sourcePages[index].getSize();
+      const page = samplePdf.addPage([width, height]);
+      page.drawRectangle({
+        x: 0, y: 0, width, height,
+        color: rgb(0.95, 0.96, 0.98)
+      });
+
+      const heading = "CONTENT LOCKED";
+      const headingSize = 22;
+      const headingWidth = boldFont.widthOfTextAtSize(heading, headingSize);
+      page.drawText(heading, {
+        x: Math.max(24, (width - headingWidth) / 2),
+        y: height / 2 + 12,
+        size: headingSize,
+        font: boldFont,
+        color: rgb(0.30, 0.34, 0.44)
+      });
+
+      const subheading = "Unlock Interview Material to view this page";
+      const subheadingSize = 11;
+      const subheadingWidth = regularFont.widthOfTextAtSize(subheading, subheadingSize);
+      page.drawText(subheading, {
+        x: Math.max(24, (width - subheadingWidth) / 2),
+        y: height / 2 - 16,
+        size: subheadingSize,
+        font: regularFont,
+        color: rgb(0.43, 0.46, 0.54)
+      });
+    }
+
+    const outputBytes = await samplePdf.save();
+    const safeFileName = fileName.replace(/[\r\n"]/g, "_").trim() || "interview-sample.pdf";
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Length", outputBytes.length);
+    res.setHeader("Content-Disposition", `inline; filename="${safeFileName}"`);
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("X-Preview-Pages", String(visiblePageCount));
+    res.setHeader("X-Total-Pages", String(sourcePages.length));
+    return res.end(Buffer.from(outputBytes));
+  } catch (error) {
+    console.error("Interview sample preview error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to create Interview Material sample preview"
+    });
+  }
+});
+
 // Interview Material is a single one-time purchase covering every PDF.
 const INTERVIEW_MATERIAL_PRODUCT_TYPE = "interview-material";
 const INTERVIEW_MATERIAL_PRODUCT_ID = "all-interview-material";
@@ -5883,74 +6261,6 @@ const hasInterviewMaterialAccess = async (user) => {
   return pricing.isActive !== false &&
     (pricing.accessType === "free" || finalPrice <= 0);
 };
-
-// Public free sample: first two pages are visible; later pages are replaced
-// with locked placeholder pages. The original uploaded PDF is never returned.
-router.get(
-  "/public/sample/interview-pdf/:id",
-  async (req, res) => {
-    try {
-      const { id } = req.params;
-      if (!mongoose.Types.ObjectId.isValid(id)) {
-        return res.status(400).json({ success: false, message: "Invalid interview material ID" });
-      }
-
-      const material = await InterviewMaterial.findById(id).select("fileData fileType fileName").lean();
-      if (!material || !material.fileData) {
-        return res.status(404).json({ success: false, message: "Interview material file not found" });
-      }
-
-      const match = String(material.fileData).match(/^data:([^;]+);base64,(.+)$/);
-      if (!match) {
-        return res.status(415).json({ success: false, message: "Sample preview is available only for PDF files" });
-      }
-      const mimeType = String(match[1] || material.fileType || "").toLowerCase();
-      if (mimeType !== "application/pdf" && !String(material.fileName || "").toLowerCase().endsWith(".pdf")) {
-        return res.status(415).json({ success: false, message: "Sample preview is available only for PDF files" });
-      }
-
-      const sourcePdf = await PDFDocument.load(Buffer.from(match[2], "base64"), { ignoreEncryption: false });
-      const sourcePages = sourcePdf.getPages();
-      if (!sourcePages.length) {
-        return res.status(422).json({ success: false, message: "Uploaded PDF has no pages" });
-      }
-
-      const samplePdf = await PDFDocument.create();
-      const visibleCount = Math.min(2, sourcePages.length);
-      const visiblePages = await samplePdf.copyPages(sourcePdf, Array.from({ length: visibleCount }, (_, index) => index));
-      visiblePages.forEach((page) => samplePdf.addPage(page));
-
-      const font = await samplePdf.embedFont(StandardFonts.HelveticaBold);
-      for (let pageIndex = 2; pageIndex < sourcePages.length; pageIndex += 1) {
-        const original = sourcePages[pageIndex];
-        const size = original.getSize();
-        const page = samplePdf.addPage([size.width, size.height]);
-        const message = "CONTENT LOCKED";
-        const subMessage = "Unlock Interview Material to view this page";
-        const fontSize = Math.max(16, Math.min(26, size.width / 22));
-        page.drawText(message, {
-          x: Math.max(24, (size.width - font.widthOfTextAtSize(message, fontSize)) / 2),
-          y: size.height / 2 + 12, font, size: fontSize, color: rgb(0.35, 0.39, 0.46)
-        });
-        page.drawText(subMessage, {
-          x: Math.max(24, (size.width - font.widthOfTextAtSize(subMessage, 11)) / 2),
-          y: size.height / 2 - 14, font, size: 11, color: rgb(0.48, 0.52, 0.58)
-        });
-      }
-
-      const output = Buffer.from(await samplePdf.save());
-      const safeName = String(material.fileName || "interview-sample.pdf").replace(/[\r\n\"]/g, "").replace(/\.pdf$/i, "");
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Length", output.length);
-      res.setHeader("Content-Disposition", `inline; filename="${safeName}-sample.pdf"`);
-      res.setHeader("Cache-Control", "no-store");
-      return res.end(output);
-    } catch (error) {
-      console.error("Interview material sample preview error:", error);
-      return res.status(500).json({ success: false, message: "Failed to create Interview Material sample", error: error.message });
-    }
-  }
-);
 
 // Preview requires login and verified complete Interview Material access.
 router.get(
@@ -6147,6 +6457,9 @@ router.get(
       publicInterviewMaterialsRoute:
         "/api/admin/public/interview-pdfs",
 
+      publicInterviewSampleRoute:
+        "/api/admin/public/sample/interview-pdf/:id",
+
       publicInterviewPreviewRoute:
         "/api/admin/public/preview/interview-pdf/:id",
 
@@ -6187,6 +6500,7 @@ router.get(
         "POST /interview-materials",
         "DELETE /interview-materials/:id",
         "GET /public/interview-pdfs",
+        "GET /public/sample/interview-pdf/:id",
         "GET /public/preview/interview-pdf/:id",
         "GET /public/download/interview-pdf/:id",
 
@@ -6364,12 +6678,20 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
   }
 });
 
-
-
-
 /* =========================================================
    FINAL EXPORT
 ========================================================= */
+
+
+
+
+
+
+
+
+
+
+
 
 module.exports = router;
 
