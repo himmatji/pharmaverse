@@ -1090,11 +1090,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
   const saveContentDurations = async () => {
     const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
     const invalid = contentDurations.find((item) => {
-      const values = fields.map((field) => Number(item[field] || 0));
-      return values.some((value) => !Number.isFinite(value) || value < 0) ||
-        values.every((value) => value === 0);
+      const values = fields.map((field) => Number(item[field] === "" || item[field] == null ? 0 : item[field]));
+      return values.some((value) => !Number.isFinite(value) || value < 0);
     });
-    if (invalid) { alert("Har duration mein Years, Months, Days, Hours, Minutes mein se kam se kam ek value zero se badi honi chahiye. Baaki fields zero ho sakti hain; decimal values bhi allowed hain."); return; }
+    if (invalid) { alert("Please enter valid non-negative numbers. Decimal values are allowed and there is no duration limit."); return; }
     setSavingDurations(true);
     try {
       const headers = getAuthHeaders();
