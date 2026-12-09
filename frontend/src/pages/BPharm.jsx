@@ -983,11 +983,42 @@ const BPharm = () => {
         ? new Blob([response.data], { type: contentType })
         : new Blob([response.data], { type: contentType });
 
-      if (contentType.includes("application/json")) {
-        const messageText = await blob.text();
-        let message = "Sample file available nahi hai.";
-        try { message = JSON.parse(messageText)?.message || message; } catch { /* keep fallback */ }
-        throw new Error(message);
+      const encodedFileName = response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`;
+      let fileName = encodedFileName;
+      try { fileName = decodeURIComponent(encodedFileName); } catch { /* use original header value */ }
+      const fileExtension = fileName.includes(".")
+        ? fileName.split(".").pop().toLowerCase()
+        : "";
+      const isDownloadOnly = response.headers?.["x-preview-download-only"] === "true";
+      const textExtensions = ["txt", "json", "js", "jsx", "ts", "tsx", "css", "html", "htm", "xml", "csv", "md", "log", "yaml", "yml"];
+      const isTextFile = !isDownloadOnly && (
+        textExtensions.includes(fileExtension) ||
+        contentType.startsWith("text/") ||
+        ["application/json", "application/xml", "application/javascript"].includes(contentType)
+      );
+
+      let textContent = "";
+      let previewKind = "file";
+      if (isTextFile) {
+        textContent = await blob.text();
+        if (fileExtension === "json" || contentType === "application/json") {
+          try {
+            textContent = JSON.stringify(JSON.parse(textContent), null, 2);
+          } catch {
+            // Show the original text if the JSON file is not valid JSON.
+          }
+        }
+        previewKind = "text";
+      } else if (contentType === "application/pdf" || fileExtension === "pdf") {
+        previewKind = "pdf";
+      } else if (contentType.startsWith("image/")) {
+        previewKind = "image";
+      } else if (contentType.startsWith("audio/")) {
+        previewKind = "audio";
+      } else if (contentType.startsWith("video/")) {
+        previewKind = "video";
+      } else if (isDownloadOnly) {
+        previewKind = "download";
       }
 
       const url = URL.createObjectURL(blob);
@@ -997,8 +1028,10 @@ const BPharm = () => {
         subject: firstSubject || category,
         url,
         contentType,
-        fileName: decodeURIComponent(response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`),
-        downloadOnly: response.headers?.["x-preview-download-only"] === "true",
+        fileName,
+        textContent,
+        previewKind,
+        downloadOnly: isDownloadOnly,
       });
     } catch (error) {
       console.error("Semester sample preview failed:", error);
@@ -2128,22 +2161,39 @@ const BPharm = () => {
                 <button type="button" onClick={closeSemesterSamplePreview} className="rounded-lg bg-gray-100 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-200">Close</button>
               </div>
             </div>
-            {semesterSamplePreview.downloadOnly ? (
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-gray-50 p-6 text-center">
-                <FileText className="h-12 w-12 text-blue-500" />
-                <p className="text-sm font-semibold text-gray-800">This file type cannot be displayed in the browser.</p>
-                <a href={semesterSamplePreview.url} download={semesterSamplePreview.fileName} className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Download and Open File</a>
+            {semesterSamplePreview.previewKind === "text" ? (
+              <div className="min-h-0 flex-1 overflow-auto bg-slate-950 p-3 sm:p-5">
+                <pre className="whitespace-pre-wrap break-words text-left font-mono text-xs leading-6 text-green-100 sm:text-sm">{semesterSamplePreview.textContent}</pre>
               </div>
-            ) : semesterSamplePreview.contentType?.startsWith("image/") ? (
+            ) : semesterSamplePreview.previewKind === "image" ? (
               <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-gray-100 p-3">
                 <img src={semesterSamplePreview.url} alt={semesterSamplePreview.fileName} className="max-h-full max-w-full object-contain" />
               </div>
-            ) : (
+            ) : semesterSamplePreview.previewKind === "audio" ? (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 bg-gray-100 p-6">
+                <FileText className="h-12 w-12 text-blue-500" />
+                <audio controls className="w-full max-w-xl" src={semesterSamplePreview.url}>Your browser does not support audio playback.</audio>
+              </div>
+            ) : semesterSamplePreview.previewKind === "video" ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-2">
+                <video controls playsInline className="max-h-full max-w-full" src={semesterSamplePreview.url}>Your browser does not support video playback.</video>
+              </div>
+            ) : semesterSamplePreview.previewKind === "pdf" ? (
               <iframe title={`Semester ${semesterSamplePreview.semester} sample file`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-gray-50 p-6 text-center">
+                <FileText className="h-12 w-12 text-blue-500" />
+                <p className="text-sm font-semibold text-gray-800">This file needs a compatible app to open.</p>
+                <p className="max-w-lg text-xs text-gray-500">Tap Open File to try your device's file viewer, or download it and open it with an installed app.</p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <a href={semesterSamplePreview.url} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Open File</a>
+                  <a href={semesterSamplePreview.url} download={semesterSamplePreview.fileName} className="rounded-lg border border-blue-200 bg-white px-5 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Download</a>
+                </div>
+              </div>
             )}
             <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-center">
-              <p className="text-sm font-bold text-gray-800">{semesterSamplePreview.contentType === "application/pdf" ? "Unlock Full PDF" : "Sample File Preview"}</p>
-              <p className="mt-1 text-xs text-gray-500">{semesterSamplePreview.contentType === "application/pdf" ? "First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF." : "Preview is showing the first uploaded file for this category and semester. Unsupported formats can be downloaded and opened with a compatible app."}</p>
+              <p className="text-sm font-bold text-gray-800">{semesterSamplePreview.previewKind === "pdf" ? "Unlock Full PDF" : "Sample File Preview"}</p>
+              <p className="mt-1 text-xs text-gray-500">{semesterSamplePreview.previewKind === "pdf" ? "First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF." : "Text, JSON, images, audio and video open in this preview. Other formats can be opened with a compatible device app."}</p>
             </div>
           </div>
         </div>

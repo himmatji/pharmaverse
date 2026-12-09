@@ -1354,9 +1354,42 @@ const DPharm = () => {
         { params, responseType: "blob", timeout: 30000 }
       );
 
-      const contentType = String(response.headers["content-type"] || response.data?.type || "application/octet-stream").toLowerCase();
-      const fileName = response.headers["x-preview-file-name"] || `DPharm-${selectedCategory}-Year-${year}`;
-      const blob = new Blob([response.data], { type: contentType });
+      const contentType = String(response.headers?.["content-type"] || response.data?.type || "application/octet-stream")
+        .split(";")[0].trim().toLowerCase();
+      const encodedFileName = response.headers?.["x-preview-file-name"] || `DPharm-${selectedCategory}-Year-${year}`;
+      let fileName = encodedFileName;
+      try { fileName = decodeURIComponent(encodedFileName); } catch (_) { /* use original header value */ }
+
+      const blob = response.data instanceof Blob
+        ? new Blob([response.data], { type: contentType })
+        : new Blob([response.data], { type: contentType });
+      const extension = fileName.includes(".") ? fileName.split(".").pop().toLowerCase() : "";
+      const downloadOnly = response.headers?.["x-preview-download-only"] === "true";
+      const textExtensions = ["txt", "json", "js", "jsx", "ts", "tsx", "css", "html", "htm", "xml", "csv", "md", "log", "yaml", "yml"];
+      const isTextFile = !downloadOnly && (
+        textExtensions.includes(extension) ||
+        contentType.startsWith("text/") ||
+        ["application/json", "application/xml", "application/javascript"].includes(contentType)
+      );
+
+      let textContent = "";
+      let previewKind = "download";
+      if (isTextFile) {
+        textContent = await blob.text();
+        if (extension === "json" || contentType === "application/json") {
+          try { textContent = JSON.stringify(JSON.parse(textContent), null, 2); } catch (_) { /* show original text */ }
+        }
+        previewKind = "text";
+      } else if (contentType === "application/pdf" || extension === "pdf") {
+        previewKind = "pdf";
+      } else if (contentType.startsWith("image/")) {
+        previewKind = "image";
+      } else if (contentType.startsWith("audio/")) {
+        previewKind = "audio";
+      } else if (contentType.startsWith("video/")) {
+        previewKind = "video";
+      }
+
       const url = URL.createObjectURL(blob);
       setYearSamplePreview({
         url,
@@ -1365,7 +1398,9 @@ const DPharm = () => {
         year,
         category: selectedCategory,
         language: selectedLanguage,
-        text: contentType.includes("text/") || contentType.includes("json"),
+        textContent,
+        previewKind,
+        downloadOnly,
       });
     } catch (error) {
       let message = error.response?.data?.message;
@@ -2303,25 +2338,48 @@ const DPharm = () => {
                 <h3 className="truncate text-base font-extrabold text-gray-900 sm:text-lg">D.Pharm Year {yearSamplePreview.year} - {yearSamplePreview.category}</h3>
                 <p className="text-xs text-gray-500">{yearSamplePreview.language} · Sample Preview · {yearSamplePreview.fileName}</p>
               </div>
-              <button type="button" onClick={closeYearSamplePreview} className="rounded-full px-3 py-1 text-2xl text-gray-500 hover:bg-gray-100" aria-label="Close preview">×</button>
+              <div className="flex shrink-0 items-center gap-2">
+                {yearSamplePreview.previewKind === "download" && (
+                  <>
+                    <a href={yearSamplePreview.url} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 sm:text-sm">Open File</a>
+                    <a href={yearSamplePreview.url} download={yearSamplePreview.fileName} className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50 sm:text-sm">Download</a>
+                  </>
+                )}
+                <button type="button" onClick={closeYearSamplePreview} className="rounded-full px-3 py-1 text-2xl text-gray-500 hover:bg-gray-100" aria-label="Close preview">×</button>
+              </div>
             </div>
             <div className="min-h-[55vh] flex-1 overflow-auto bg-gray-100">
-              {yearSamplePreview.contentType.includes("pdf") ? (
+              {yearSamplePreview.previewKind === "pdf" ? (
                 <iframe title="D.Pharm sample PDF preview" src={yearSamplePreview.url} className="h-[70vh] w-full bg-white" />
-              ) : yearSamplePreview.contentType.startsWith("image/") ? (
-                <div className="flex min-h-[55vh] items-center justify-center p-4"><img src={yearSamplePreview.url} alt="Sample preview" className="max-h-[68vh] max-w-full object-contain" /></div>
-              ) : yearSamplePreview.text ? (
-                <iframe title="D.Pharm text sample preview" src={yearSamplePreview.url} sandbox="" className="h-[70vh] w-full bg-white" />
+              ) : yearSamplePreview.previewKind === "image" ? (
+                <div className="flex min-h-[55vh] items-center justify-center p-4"><img src={yearSamplePreview.url} alt={yearSamplePreview.fileName} className="max-h-[68vh] max-w-full object-contain" /></div>
+              ) : yearSamplePreview.previewKind === "text" ? (
+                <div className="min-h-[55vh] bg-slate-950 p-3 sm:p-5">
+                  <pre className="whitespace-pre-wrap break-words text-left font-mono text-xs leading-6 text-green-100 sm:text-sm">{yearSamplePreview.textContent}</pre>
+                </div>
+              ) : yearSamplePreview.previewKind === "audio" ? (
+                <div className="flex min-h-[55vh] flex-col items-center justify-center gap-4 p-6"><audio controls className="w-full max-w-xl" src={yearSamplePreview.url}>Your browser does not support audio playback.</audio></div>
+              ) : yearSamplePreview.previewKind === "video" ? (
+                <div className="flex min-h-[55vh] items-center justify-center bg-black p-2"><video controls playsInline className="max-h-[68vh] max-w-full" src={yearSamplePreview.url}>Your browser does not support video playback.</video></div>
               ) : (
                 <div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 p-6 text-center">
-                  <FileText size={42} className="text-gray-400" />
-                  <p className="font-semibold text-gray-700">Is file type ka safe browser preview available nahi hai.</p>
-                  <p className="text-sm text-gray-500">Admin se PDF, TXT, JSON ya image format mein sample upload karwayein.</p>
+                  <FileText size={42} className="text-blue-500" />
+                  <p className="font-semibold text-gray-700">This file needs a compatible app to open.</p>
+                  <p className="max-w-md text-sm text-gray-500">Tap Open File to try your device's file viewer, or download it and open it with an installed compatible app.</p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <a href={yearSamplePreview.url} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white">Open File</a>
+                    <a href={yearSamplePreview.url} download={yearSamplePreview.fileName} className="rounded-xl border border-blue-200 bg-white px-5 py-2.5 text-sm font-bold text-blue-700">Download</a>
+                  </div>
                 </div>
               )}
             </div>
-            <div className="flex justify-end border-t border-gray-200 px-4 py-3">
-              <button type="button" onClick={closeYearSamplePreview} className="rounded-xl bg-gray-900 px-5 py-2 text-sm font-semibold text-white hover:bg-gray-700">Close</button>
+            <div className="flex items-center justify-between gap-3 border-t border-gray-200 px-4 py-3">
+              <p className="text-[11px] text-gray-500 sm:text-xs">
+                {yearSamplePreview.previewKind === "pdf"
+                  ? "First 1–2 pages are shown as a sample. Unlock the year to access the complete PDF."
+                  : "Text, JSON, images, audio and video can preview here. Other formats open with a compatible device app."}
+              </p>
+              <button type="button" onClick={closeYearSamplePreview} className="shrink-0 rounded-xl bg-gray-900 px-5 py-2 text-sm font-semibold text-white hover:bg-gray-700">Close</button>
             </div>
           </div>
         </div>

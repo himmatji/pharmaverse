@@ -5531,7 +5531,22 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
       ".jpg": "image/jpeg",
       ".jpeg": "image/jpeg",
       ".webp": "image/webp",
-      ".gif": "image/gif"
+      ".gif": "image/gif",
+      ".svg": "image/svg+xml",
+      ".mp3": "audio/mpeg",
+      ".wav": "audio/wav",
+      ".ogg": "audio/ogg",
+      ".m4a": "audio/mp4",
+      ".mp4": "video/mp4",
+      ".webm": "video/webm",
+      ".mov": "video/quicktime",
+      ".doc": "application/msword",
+      ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ".xls": "application/vnd.ms-excel",
+      ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      ".ppt": "application/vnd.ms-powerpoint",
+      ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      ".zip": "application/zip"
     };
     const mime = mimeByExtension[ext] || storedMime || "application/octet-stream";
     const safeName = fileName.replace(/[\r\n"]/g, "_");
@@ -5583,6 +5598,12 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
       return res.send(originalBuffer);
     }
 
+    if (mime.startsWith("audio/") || mime.startsWith("video/")) {
+      res.setHeader("Content-Type", mime);
+      res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+      return res.send(originalBuffer);
+    }
+
     const textExtensions = [".txt", ".json", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".xml", ".csv", ".md"];
     if (textExtensions.includes(ext) || mime.startsWith("text/") || mime === "application/json") {
       const textPreview = originalBuffer.toString("utf8").slice(0, 20000);
@@ -5591,10 +5612,13 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
       return res.send(textPreview);
     }
 
-    return res.status(415).json({
-      success: false,
-      message: "Safe browser preview is not supported for this file type. Please upload a PDF, TXT, JSON or image sample."
-    });
+    // Formats that browsers cannot render consistently (DOCX, XLSX, PPTX, ZIP, etc.)
+    // are still returned as the original file. The frontend offers Open File and Download.
+    // The device may open the file in an installed compatible application.
+    res.setHeader("Content-Type", mime);
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+    res.setHeader("X-Preview-Download-Only", "true");
+    return res.send(originalBuffer);
   } catch (error) {
     console.error("Semester/year sample preview error:", error);
     return res.status(500).json({ success: false, message: "Unable to generate sample preview" });
