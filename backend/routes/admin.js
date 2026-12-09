@@ -6138,6 +6138,107 @@ router.get(
   }
 );
 
+// Public: free Interview Material sample preview.
+// Returns only the first two original pages; every later page is replaced
+// with a locked placeholder. This route intentionally does not require login
+// or payment and does not change the protected full preview/download routes.
+router.get("/public/sample/interview-pdf/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid interview PDF ID" });
+    }
+
+    const material = await InterviewMaterial.findById(id).select("fileData fileType fileName");
+    if (!material || !material.fileData) {
+      return res.status(404).json({ success: false, message: "Interview PDF not found" });
+    }
+
+    const rawData = String(material.fileData);
+    const match = rawData.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) {
+      return res.status(415).json({ success: false, message: "Stored Interview PDF format is invalid" });
+    }
+
+    const mimeType = String(match[1] || material.fileType || "").toLowerCase();
+    const fileName = String(material.fileName || "interview-sample.pdf");
+    if (!mimeType.includes("pdf") && !fileName.toLowerCase().endsWith(".pdf")) {
+      return res.status(415).json({ success: false, message: "Sample preview supports PDF files only" });
+    }
+
+    const sourceBuffer = Buffer.from(match[2], "base64");
+    if (!sourceBuffer.length) {
+      return res.status(404).json({ success: false, message: "Interview PDF is empty" });
+    }
+
+    const sourcePdf = await PDFDocument.load(sourceBuffer);
+    const sourcePages = sourcePdf.getPages();
+    if (!sourcePages.length) {
+      return res.status(400).json({ success: false, message: "Interview PDF has no pages" });
+    }
+
+    const samplePdf = await PDFDocument.create();
+    const visiblePageCount = Math.min(2, sourcePages.length);
+    const visiblePages = await samplePdf.copyPages(
+      sourcePdf,
+      Array.from({ length: visiblePageCount }, (_, index) => index)
+    );
+    visiblePages.forEach((page) => samplePdf.addPage(page));
+
+    const regularFont = await samplePdf.embedFont(StandardFonts.Helvetica);
+    const boldFont = await samplePdf.embedFont(StandardFonts.HelveticaBold);
+
+    for (let index = visiblePageCount; index < sourcePages.length; index += 1) {
+      const { width, height } = sourcePages[index].getSize();
+      const page = samplePdf.addPage([width, height]);
+      page.drawRectangle({
+        x: 0, y: 0, width, height,
+        color: rgb(0.95, 0.96, 0.98)
+      });
+
+      const heading = "CONTENT LOCKED";
+      const headingSize = 22;
+      const headingWidth = boldFont.widthOfTextAtSize(heading, headingSize);
+      page.drawText(heading, {
+        x: Math.max(24, (width - headingWidth) / 2),
+        y: height / 2 + 12,
+        size: headingSize,
+        font: boldFont,
+        color: rgb(0.30, 0.34, 0.44)
+      });
+
+      const subheading = "Unlock Interview Material to view this page";
+      const subheadingSize = 11;
+      const subheadingWidth = regularFont.widthOfTextAtSize(subheading, subheadingSize);
+      page.drawText(subheading, {
+        x: Math.max(24, (width - subheadingWidth) / 2),
+        y: height / 2 - 16,
+        size: subheadingSize,
+        font: regularFont,
+        color: rgb(0.43, 0.46, 0.54)
+      });
+    }
+
+    const outputBytes = await samplePdf.save();
+    const safeFileName = fileName.replace(/[\r\n"]/g, "_").trim() || "interview-sample.pdf";
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Length", outputBytes.length);
+    res.setHeader("Content-Disposition", `inline; filename="${safeFileName}"`);
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("X-Preview-Pages", String(visiblePageCount));
+    res.setHeader("X-Total-Pages", String(sourcePages.length));
+    return res.end(Buffer.from(outputBytes));
+  } catch (error) {
+    console.error("Interview sample preview error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to create Interview Material sample preview"
+    });
+  }
+});
+
 // Interview Material is a single one-time purchase covering every PDF.
 const INTERVIEW_MATERIAL_PRODUCT_TYPE = "interview-material";
 const INTERVIEW_MATERIAL_PRODUCT_ID = "all-interview-material";
@@ -6357,6 +6458,9 @@ router.get(
       publicInterviewMaterialsRoute:
         "/api/admin/public/interview-pdfs",
 
+      publicInterviewSampleRoute:
+        "/api/admin/public/sample/interview-pdf/:id",
+
       publicInterviewPreviewRoute:
         "/api/admin/public/preview/interview-pdf/:id",
 
@@ -6397,6 +6501,7 @@ router.get(
         "POST /interview-materials",
         "DELETE /interview-materials/:id",
         "GET /public/interview-pdfs",
+        "GET /public/sample/interview-pdf/:id",
         "GET /public/preview/interview-pdf/:id",
         "GET /public/download/interview-pdf/:id",
 

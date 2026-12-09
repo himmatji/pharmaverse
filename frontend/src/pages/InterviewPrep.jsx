@@ -260,6 +260,8 @@ const InterviewPrep = () => {
           : Array.isArray(listResponse?.data?.pdfs)
             ? listResponse.data.pdfs
             : [];
+      // The public list is already ordered newest-first; use the first item
+      // exactly as it appears in the Interview Prep PDF list.
       const firstMaterial = materials[0];
       if (!firstMaterial?._id) {
         throw new Error("Abhi Interview Material ka sample available nahi hai.");
@@ -269,7 +271,7 @@ const InterviewPrep = () => {
         `${API_BASE}/api/admin/public/sample/interview-pdf/${firstMaterial._id}`,
         { responseType: "blob", timeout: 60000, headers: { Accept: "application/pdf" } }
       );
-      const contentType = response.headers?.["content-type"] || "application/pdf";
+      const contentType = String(response.headers?.["content-type"] || "application/pdf").toLowerCase();
       const blob = new Blob([response.data], { type: contentType });
       if (contentType.includes("application/json")) {
         const body = await blob.text();
