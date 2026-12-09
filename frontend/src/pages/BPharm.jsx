@@ -2,93 +2,6 @@ import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
 import toast, { Toaster } from "react-hot-toast";
-import * as pdfjsLib from "pdfjs-dist";
-import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
-
-// Render PDF pages inside the app. This avoids relying on the mobile browser's
-// built-in PDF viewer or iframe support.
-const PdfDocumentPreview = ({ url, title = "PDF preview" }) => {
-  const [pages, setPages] = useState([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let pdfDocument = null;
-    const renderPdf = async () => {
-      setLoading(true);
-      setError("");
-      setPages([]);
-      try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`PDF load failed (${response.status})`);
-        const data = await response.arrayBuffer();
-        const task = pdfjsLib.getDocument({ data: new Uint8Array(data) });
-        pdfDocument = await task.promise;
-        if (cancelled) { await pdfDocument.destroy(); return; }
-
-        const rendered = [];
-        for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber += 1) {
-          if (cancelled) break;
-          const page = await pdfDocument.getPage(pageNumber);
-          const baseViewport = page.getViewport({ scale: 1 });
-          const availableWidth = Math.max(260, (containerRef.current?.clientWidth || window.innerWidth) - 24);
-          const scale = Math.min(2, availableWidth / baseViewport.width);
-          const viewport = page.getViewport({ scale });
-          const canvas = document.createElement("canvas");
-          const context = canvas.getContext("2d", { alpha: false });
-          const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-          canvas.width = Math.floor(viewport.width * pixelRatio);
-          canvas.height = Math.floor(viewport.height * pixelRatio);
-          canvas.style.width = `${Math.floor(viewport.width)}px`;
-          canvas.style.height = `${Math.floor(viewport.height)}px`;
-          await page.render({
-            canvasContext: context,
-            viewport,
-            transform: pixelRatio !== 1 ? [pixelRatio, 0, 0, pixelRatio, 0, 0] : null,
-          }).promise;
-          rendered.push({ number: pageNumber, canvas });
-          page.cleanup();
-        }
-        if (!cancelled) setPages(rendered);
-        else rendered.forEach(({ canvas }) => { canvas.width = 0; canvas.height = 0; });
-      } catch (err) {
-        console.error("PDF.js preview error:", err);
-        if (!cancelled) setError("PDF preview load nahi ho paayi. File damaged ho sakti hai ya PDF format unsupported hai.");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    renderPdf();
-    return () => {
-      cancelled = true;
-      if (pdfDocument) pdfDocument.destroy().catch(() => {});
-    };
-  }, [url]);
-
-  useEffect(() => {
-    const host = containerRef.current;
-    if (!host) return;
-    pages.forEach(({ number, canvas }) => {
-      const target = host.querySelector(`[data-pdf-page="${number}"]`);
-      if (target && canvas.parentNode !== target) target.appendChild(canvas);
-    });
-  }, [pages]);
-
-  return (
-    <div ref={containerRef} className="min-h-0 flex-1 overflow-auto bg-slate-200 p-2 sm:p-4" aria-label={title}>
-      {loading && <div className="py-12 text-center text-sm font-semibold text-gray-600">PDF load ho rahi hai...</div>}
-      {error && <div className="mx-auto max-w-xl rounded-xl bg-white p-5 text-center text-sm text-red-600">{error}</div>}
-      {!loading && !error && pages.map(({ number }) => (
-        <div key={number} data-pdf-page={number} className="mx-auto mb-4 flex justify-center overflow-hidden rounded shadow-lg bg-white" />
-      ))}
-      {!loading && !error && pages.length === 0 && <p className="py-8 text-center text-sm text-gray-500">PDF mein koi page nahi mila.</p>}
-    </div>
-  );
-};
 
 import bannerImg from "../assets/pharmacy-lab student.jpeg";
 
@@ -250,7 +163,6 @@ const BPharm = () => {
 
   // Separate semester-card sample preview (does not reuse the existing PDF Preview flow).
   const [semesterSamplePreview, setSemesterSamplePreview] = useState(null);
-  const [protectedPdfPreview, setProtectedPdfPreview] = useState(null);
   const [semesterSampleLoading, setSemesterSampleLoading] = useState(false);
 
   const [directFiles, setDirectFiles] = useState([]);
@@ -964,6 +876,14 @@ const BPharm = () => {
       return;
     }
 
+    const previewWindow = action === "preview"
+      ? window.open("about:blank", "_blank")
+      : null;
+
+    if (action === "preview" && !previewWindow) {
+      toast.error("Please allow popups to preview the PDF");
+      return;
+    }
 
     try {
       const endpoint = action === "preview" ? "preview" : "download";
@@ -998,7 +918,8 @@ const BPharm = () => {
       const objectUrl = URL.createObjectURL(pdfBlob);
 
       if (action === "preview") {
-        setProtectedPdfPreview({ url: objectUrl, fileName: item.fileName || item.title || "PDF Preview" });
+        previewWindow.location.href = objectUrl;
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 120000);
       } else {
         const link = document.createElement("a");
         link.href = objectUrl;
@@ -1010,6 +931,7 @@ const BPharm = () => {
         toast.success("Download started!");
       }
     } catch (error) {
+      if (previewWindow && !previewWindow.closed) previewWindow.close();
       console.error(`Protected PDF ${action} failed:`, error);
       const status = error?.response?.status;
       if (status === 401 || status === 403) {
@@ -1127,11 +1049,6 @@ const BPharm = () => {
       setSemesterSampleLoading(false);
     }
   };
-
-  useEffect(() => () => {
-    if (semesterSamplePreview?.url) URL.revokeObjectURL(semesterSamplePreview.url);
-    if (protectedPdfPreview?.url) URL.revokeObjectURL(protectedPdfPreview.url);
-  }, [semesterSamplePreview?.url, protectedPdfPreview?.url]);
 
   const closeSemesterSamplePreview = () => {
     setSemesterSamplePreview((current) => {
@@ -2229,27 +2146,6 @@ const BPharm = () => {
         )}
       </div>
 
-      {protectedPdfPreview && (
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 p-2 sm:p-5" onClick={() => {
-          URL.revokeObjectURL(protectedPdfPreview.url);
-          setProtectedPdfPreview(null);
-        }}>
-          <div className="flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
-              <div className="min-w-0">
-                <h3 className="truncate text-sm font-bold text-gray-800 sm:text-base">PDF Preview</h3>
-                <p className="truncate text-xs text-gray-500">{protectedPdfPreview.fileName}</p>
-              </div>
-              <button type="button" onClick={() => {
-                URL.revokeObjectURL(protectedPdfPreview.url);
-                setProtectedPdfPreview(null);
-              }} className="shrink-0 rounded-lg bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-200">Close</button>
-            </div>
-            <PdfDocumentPreview url={protectedPdfPreview.url} title={protectedPdfPreview.fileName} />
-          </div>
-        </div>
-      )}
-
       {semesterSamplePreview && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-2 sm:p-5" onClick={closeSemesterSamplePreview}>
           <div className="flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
@@ -2283,7 +2179,7 @@ const BPharm = () => {
                 <video controls playsInline className="max-h-full max-w-full" src={semesterSamplePreview.url}>Your browser does not support video playback.</video>
               </div>
             ) : semesterSamplePreview.previewKind === "pdf" ? (
-              <PdfDocumentPreview url={semesterSamplePreview.url} title={semesterSamplePreview.fileName} />
+              <iframe title={`Semester ${semesterSamplePreview.semester} sample file`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
             ) : (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-gray-50 p-6 text-center">
                 <FileText className="h-12 w-12 text-blue-500" />
