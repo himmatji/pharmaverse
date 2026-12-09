@@ -5499,18 +5499,34 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
       }
       originalBuffer = fs.readFileSync(resolvedPath);
     } else {
-      const rawData = String(note.fileData || "");
-      const match = rawData.match(/^data:([^;]+);base64,(.+)$/);
-      if (match) {
-        storedMime = match[1].toLowerCase();
-        originalBuffer = Buffer.from(match[2], "base64");
-      } else {
-        originalBuffer = Buffer.from(rawData, "base64");
+      // Notes uploaded by the admin are stored as a data URL. Older records may
+      // contain raw base64, whitespace, or a data URL with extra parameters.
+      const rawValue = note.fileData;
+      let rawData = "";
+      if (typeof rawValue === "string") {
+        rawData = rawValue.trim();
+      } else if (Buffer.isBuffer(rawValue)) {
+        originalBuffer = Buffer.from(rawValue);
+      } else if (rawValue && rawValue.buffer) {
+        originalBuffer = Buffer.from(rawValue.buffer);
+      }
+
+      if (!originalBuffer) {
+        const dataUrlMatch = rawData.match(/^data:([^;,]+)(?:;[^,]*)?;base64,([\s\S]*)$/i);
+        if (dataUrlMatch) {
+          storedMime = dataUrlMatch[1].toLowerCase();
+          rawData = dataUrlMatch[2];
+        }
+        // Base64 is whitespace-insensitive for these stored uploads.
+        const compactBase64 = rawData.replace(/[\r\n\t ]/g, "");
+        if (compactBase64) {
+          originalBuffer = Buffer.from(compactBase64, "base64");
+        }
       }
     }
 
     if (!originalBuffer || !originalBuffer.length) {
-      return res.status(404).json({ success: false, message: "Sample file is empty" });
+      return res.status(404).json({ success: false, message: "Sample file is empty or could not be decoded" });
     }
 
     const ext = path.extname(fileName).toLowerCase();
@@ -5549,7 +5565,9 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
       ".zip": "application/zip"
     };
     const mime = mimeByExtension[ext] || storedMime || "application/octet-stream";
-    const safeName = fileName.replace(/[\r\n"]/g, "_");
+    const isPdfExpected = mime === "application/pdf" || ext === ".pdf" || storedMime === "application/pdf";
+    let safeName = String(fileName || `sample-${selectedNumber}`).replace(/[\r\n"]/g, "_");
+    if (isPdfExpected && !/\.pdf$/i.test(safeName)) safeName += ".pdf";
 
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
@@ -5557,8 +5575,37 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Preview-File-Name", encodeURIComponent(safeName));
 
-    if (mime === "application/pdf" || ext === ".pdf") {
-      const originalPdf = await PDFDocument.load(originalBuffer);
+    // Detect PDF by its real file signature, not only the uploaded MIME type
+    // or filename. Some stored PDFs contain a short BOM/whitespace prefix.
+    const pdfSignature = Buffer.from("%PDF-");
+    const pdfSignatureOffset = originalBuffer.indexOf(pdfSignature, 0, "ascii");
+    const isPdfBytes = pdfSignatureOffset >= 0 && pdfSignatureOffset <= 1024;
+
+    if (isPdfExpected && !isPdfBytes) {
+      console.error("Invalid stored PDF sample:", {
+        noteId: String(note._id), fileName, storedMime, mime,
+        byteLength: originalBuffer.length,
+        firstBytesHex: originalBuffer.subarray(0, 24).toString("hex")
+      });
+      return res.status(415).json({
+        success: false,
+        message: "Stored sample is marked as PDF but its file data is not a valid PDF. Re-upload the original PDF from Admin."
+      });
+    }
+
+    if (isPdfBytes) {
+      // Remove harmless leading bytes before passing the PDF to pdf-lib.
+      if (pdfSignatureOffset > 0) originalBuffer = originalBuffer.subarray(pdfSignatureOffset);
+      let originalPdf;
+      try {
+        originalPdf = await PDFDocument.load(originalBuffer, { ignoreEncryption: false, throwOnInvalidObject: true });
+      } catch (pdfError) {
+        console.error("Could not parse stored sample PDF:", String(note._id), pdfError);
+        return res.status(415).json({
+          success: false,
+          message: "Stored PDF is damaged or incomplete. Please re-upload the original PDF from Admin."
+        });
+      }
       const totalPages = originalPdf.getPageCount();
       if (totalPages < 1) return res.status(400).json({ success: false, message: "PDF has no pages" });
 

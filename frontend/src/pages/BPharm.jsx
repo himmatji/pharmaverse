@@ -977,18 +977,34 @@ const BPharm = () => {
         }
       );
 
-      const contentType = String(response.headers?.["content-type"] || "application/octet-stream")
+      // Do not trust the response MIME header alone: some servers return PDF
+      // bytes as application/octet-stream. Detect the real file from its signature.
+      const responseContentType = String(response.headers?.["content-type"] || "application/octet-stream")
         .split(";")[0].trim().toLowerCase();
-      const blob = response.data instanceof Blob
-        ? new Blob([response.data], { type: contentType })
-        : new Blob([response.data], { type: contentType });
+      const responseBlob = response.data instanceof Blob
+        ? response.data
+        : new Blob([response.data]);
+
+      const signatureBytes = await responseBlob.slice(0, 1024).arrayBuffer();
+      const signatureText = new TextDecoder("utf-8", { fatal: false }).decode(signatureBytes);
+      const isPdfSignature = /^\\s*%PDF-/.test(signatureText);
+      const contentType = isPdfSignature ? "application/pdf" : responseContentType;
+
+      // Re-wrap with the correct MIME type so desktop and mobile browsers
+      // recognize a PDF instead of showing a generic "Open file" prompt.
+      const blob = new Blob([responseBlob], { type: contentType });
 
       const encodedFileName = response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`;
       let fileName = encodedFileName;
       try { fileName = decodeURIComponent(encodedFileName); } catch { /* use original header value */ }
+      if (isPdfSignature && !/\\.pdf$/i.test(fileName)) fileName = `${fileName}.pdf`;
       const fileExtension = fileName.includes(".")
         ? fileName.split(".").pop().toLowerCase()
         : "";
+
+      if (!isPdfSignature && responseContentType === "application/pdf") {
+        throw new Error("Server ne PDF content-type bheja hai, lekin response ke andar valid PDF (%PDF-) data nahi mila. Backend sample route check karna hoga.");
+      }
       const isDownloadOnly = response.headers?.["x-preview-download-only"] === "true";
       const textExtensions = ["txt", "json", "js", "jsx", "ts", "tsx", "css", "html", "htm", "xml", "csv", "md", "log", "yaml", "yml"];
       const isTextFile = !isDownloadOnly && (
