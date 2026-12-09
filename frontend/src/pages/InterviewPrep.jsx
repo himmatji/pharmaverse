@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import toast, { Toaster } from "react-hot-toast";
@@ -29,6 +31,104 @@ const interviewBanner =
    INTERVIEW PREP PAGE
 ========================= */
 
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+
+// High-resolution in-app PDF renderer for desktop and mobile browsers.
+const PdfCanvasPreview = ({ url }) => {
+  const containerRef = useRef(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    let loadingTask = null;
+    let pdfDocument = null;
+    const renderTasks = [];
+    const container = containerRef.current;
+
+    const renderPdf = async () => {
+      if (!container || !url) return;
+      container.replaceChildren();
+      setLoading(true);
+      setError("");
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`PDF request failed (${response.status})`);
+        const buffer = await response.arrayBuffer();
+        const signature = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(5, buffer.byteLength)));
+        if (signature !== "%PDF-") throw new Error("Server se valid PDF data nahi mili. Original PDF dobara upload karein.");
+
+        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        pdfDocument = await loadingTask.promise;
+        if (cancelled) return;
+
+        for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber += 1) {
+          if (cancelled) return;
+          const page = await pdfDocument.getPage(pageNumber);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const availableWidth = Math.max(280, (container.clientWidth || window.innerWidth) - 20);
+          const scale = Math.min(1.6, availableWidth / baseViewport.width);
+          const viewport = page.getViewport({ scale });
+          const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+
+          const wrapper = document.createElement("div");
+          wrapper.style.width = "100%";
+          wrapper.style.display = "flex";
+          wrapper.style.justifyContent = "center";
+          wrapper.style.padding = "10px 0";
+          wrapper.style.marginBottom = "12px";
+          wrapper.style.background = "#e5e7eb";
+
+          const canvas = document.createElement("canvas");
+          const context = canvas.getContext("2d", { alpha: false });
+          canvas.width = Math.floor(viewport.width * pixelRatio);
+          canvas.height = Math.floor(viewport.height * pixelRatio);
+          canvas.style.width = `${Math.floor(viewport.width)}px`;
+          canvas.style.maxWidth = "100%";
+          canvas.style.height = "auto";
+          canvas.style.display = "block";
+          canvas.style.background = "#fff";
+          canvas.style.boxShadow = "0 2px 12px rgba(0,0,0,.12)";
+          wrapper.appendChild(canvas);
+          container.appendChild(wrapper);
+
+          const task = page.render({
+            canvasContext: context,
+            viewport,
+            transform: pixelRatio === 1 ? null : [pixelRatio, 0, 0, pixelRatio, 0, 0],
+          });
+          renderTasks.push(task);
+          await task.promise;
+        }
+        if (!cancelled) setLoading(false);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Interview PDF render error:", err);
+          setError(err?.message || "PDF preview load nahi ho paayi.");
+          setLoading(false);
+        }
+      }
+    };
+
+    renderPdf();
+    return () => {
+      cancelled = true;
+      renderTasks.forEach((task) => { try { task.cancel(); } catch { /* already finished */ } });
+      try { loadingTask?.destroy(); } catch { /* ignore */ }
+      try { pdfDocument?.destroy(); } catch { /* ignore */ }
+      if (container) container.replaceChildren();
+    };
+  }, [url]);
+
+  return (
+    <div className="relative min-h-0 flex-1 overflow-y-auto bg-slate-200 p-2 sm:p-4">
+      {loading && <div className="sticky top-2 z-10 mx-auto mb-3 w-fit rounded-xl bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow">Loading PDF preview...</div>}
+      {error && <div className="mx-auto mt-6 max-w-xl rounded-xl bg-white p-5 text-center text-sm font-medium text-red-600">{error}</div>}
+      <div ref={containerRef} className="mx-auto w-full max-w-4xl" />
+    </div>
+  );
+};
+
 const InterviewPrep = () => {
   const navigate = useNavigate();
   const [pdfs, setPdfs] = useState([]);
@@ -46,6 +146,7 @@ const InterviewPrep = () => {
   const [showPaymentSummary, setShowPaymentSummary] = useState(false);
   const [sampleLoading, setSampleLoading] = useState(false);
   const [samplePreviewUrl, setSamplePreviewUrl] = useState("");
+  const [protectedPreview, setProtectedPreview] = useState(null);
 
   /* =========================
      SAFE MOBILE / BROWSER BACK
@@ -244,6 +345,19 @@ const InterviewPrep = () => {
     setShowPaymentSummary(true);
   };
 
+  const makeValidatedPdfUrl = async (blobLike) => {
+    const blob = blobLike instanceof Blob ? blobLike : new Blob([blobLike]);
+    const header = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+    const signature = new TextDecoder().decode(header);
+    if (signature !== "%PDF-") {
+      const body = await blob.text();
+      let message = "Server se valid PDF data nahi mili.";
+      try { message = JSON.parse(body)?.message || message; } catch { /* not JSON */ }
+      throw new Error(message);
+    }
+    return URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+  };
+
   // Free sample preview: first uploaded Interview Material PDF, with only
   // its first two pages visible. Remaining pages are replaced by locked pages.
   const handleInterviewSamplePreview = async () => {
@@ -271,15 +385,7 @@ const InterviewPrep = () => {
         `${API_BASE}/api/admin/public/sample/interview-pdf/${firstMaterial._id}`,
         { responseType: "blob", timeout: 60000, headers: { Accept: "application/pdf" } }
       );
-      const contentType = String(response.headers?.["content-type"] || "application/pdf").toLowerCase();
-      const blob = new Blob([response.data], { type: contentType });
-      if (contentType.includes("application/json")) {
-        const body = await blob.text();
-        let message = "Sample preview open nahi ho paaya.";
-        try { message = JSON.parse(body)?.message || message; } catch { /* keep fallback */ }
-        throw new Error(message);
-      }
-      const url = URL.createObjectURL(blob);
+      const url = await makeValidatedPdfUrl(response.data);
       setSamplePreviewUrl((current) => {
         if (current) URL.revokeObjectURL(current);
         return url;
@@ -305,6 +411,18 @@ const InterviewPrep = () => {
     });
   };
 
+  const closeProtectedPreview = () => {
+    setProtectedPreview((current) => {
+      if (current?.url) URL.revokeObjectURL(current.url);
+      return null;
+    });
+  };
+
+  useEffect(() => () => {
+    if (samplePreviewUrl) URL.revokeObjectURL(samplePreviewUrl);
+    if (protectedPreview?.url) URL.revokeObjectURL(protectedPreview.url);
+  }, [samplePreviewUrl, protectedPreview]);
+
   const fetchProtectedFile = async (item, mode) => {
     if (!item?._id) {
       toast.error("Invalid document");
@@ -312,14 +430,6 @@ const InterviewPrep = () => {
     }
     if (!getUserToken()) {
       toast.error("PDF access ke liye pehle login karo.");
-      return;
-    }
-
-    const previewWindow = mode === "preview"
-      ? window.open("about:blank", "_blank")
-      : null;
-    if (mode === "preview" && !previewWindow) {
-      toast.error("Please allow popups to preview the PDF");
       return;
     }
 
@@ -334,26 +444,28 @@ const InterviewPrep = () => {
           timeout: 60000,
         }
       );
-      const contentType = response.headers?.["content-type"] || "application/pdf";
-      const blob = new Blob([response.data], { type: contentType });
-      const objectUrl = URL.createObjectURL(blob);
-
       if (mode === "preview") {
-        previewWindow.location.href = objectUrl;
-        previewWindow.opener = null;
-        toast.success("PDF opened");
+        const objectUrl = await makeValidatedPdfUrl(response.data);
+        setProtectedPreview((current) => {
+          if (current?.url) URL.revokeObjectURL(current.url);
+          return { url: objectUrl, title: item.title || item.fileName || "Interview Material" };
+        });
+        toast.success("PDF preview ready");
       } else {
+        const blob = response.data instanceof Blob
+          ? response.data
+          : new Blob([response.data], { type: response.headers?.["content-type"] || "application/octet-stream" });
+        const objectUrl = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = objectUrl;
         link.download = item.fileName || `${item.title || "interview-material"}.pdf`;
         document.body.appendChild(link);
         link.click();
         link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
         toast.success("Download started!");
       }
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } catch (err) {
-      if (previewWindow && !previewWindow.closed) previewWindow.close();
       console.error(`Interview material ${mode} error:`, err);
       const status = err?.response?.status;
       if (status === 401) {
@@ -1133,7 +1245,19 @@ const InterviewPrep = () => {
                 <X size={21} />
               </button>
             </div>
-            <iframe title="Interview Material sample preview" src={samplePreviewUrl} className="min-h-0 w-full flex-1 bg-gray-100" />
+            <PdfCanvasPreview url={samplePreviewUrl} />
+          </div>
+        </div>
+      )}
+
+      {protectedPreview?.url && (
+        <div className="fixed inset-0 z-[10002] flex items-center justify-center bg-slate-950/80 p-2 sm:p-5">
+          <div className="flex h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
+              <div className="min-w-0"><h3 className="truncate font-bold text-gray-900">{protectedPreview.title}</h3><p className="text-xs text-gray-500">High-resolution PDF preview</p></div>
+              <button type="button" onClick={closeProtectedPreview} className="shrink-0 rounded-full p-2 text-gray-500 hover:bg-gray-100" aria-label="Close PDF preview"><X size={21} /></button>
+            </div>
+            <PdfCanvasPreview url={protectedPreview.url} />
           </div>
         </div>
       )}

@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import toast, { Toaster } from "react-hot-toast";
 
 import bannerImg from "../assets/pharmacy-lab student.jpeg";
@@ -135,6 +137,124 @@ const BPHARM_SUBJECTS = {
   6: ["Advanced Pharmacognosy", "Biopharmaceutics and Pharmacokinetics", "Intellectual Property Rights", "AI Applications in Pharmaceutical Sciences", "Pharmaceutical Analysis", "Pharmaceutical Jurisprudence", "Green Chemistry", "Materiovigilance and Hemovigilance", "Scientific Writing", "Drug Store and Business Management", "Career Building in Cultivation of Medicinal Plants", "Active Pharmaceutical Ingredients and Excipient Sciences"],
   7: ["Biostatistics Research Methodology", "Cosmetics and Cosmeceuticals", "AI in Clinical Applications", "Modern Analytical Techniques", "Pharmacovigilance", "Pharmacy Practice", "Regulatory Affairs", "Current Good Manufacturing Practices (cGMP)", "Pharmaceutical Automation", "Modern Techniques in Cellular Biology", "Medical Devices", "Transformation of Food Waste into Medicinal Products", "Biosimilars, Vaccines & Macromolecules"],
   8: ["Ethical Considerations and Translational Applications of AI in Pharmacy", "Clinical Pharmacotherapeutics", "Industrial Pharmacy and Facility Design", "Pharmaceutical Management", "Sterile Dosage Forms and Novel Drug Delivery System", "Pharmaceutical Packaging", "Supply Chain Management", "Industrial Safety and Waste Management", "Traditional Healing Practices of India", "Futuristic Pharma through AR/VR: Pharma 4.0", "Herbal Cosmetics for Industry Perspective"],
+};
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+
+// Renders PDF pages inside the page instead of relying on the device's
+// built-in PDF handler (which is inconsistent on mobile browsers).
+const PdfCanvasPreview = ({ url }) => {
+  const containerRef = useRef(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    let loadingTask = null;
+    let pdfDocument = null;
+    const renderTasks = [];
+    const container = containerRef.current;
+
+    const renderPdf = async () => {
+      if (!container || !url) return;
+      container.replaceChildren();
+      setLoading(true);
+      setError("");
+
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`PDF request failed (${response.status})`);
+
+        const buffer = await response.arrayBuffer();
+        const signature = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(5, buffer.byteLength)));
+        if (signature !== "%PDF-") {
+          throw new Error("Server ne valid PDF data nahi bheja. Original PDF dobara upload karein.");
+        }
+
+        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        pdfDocument = await loadingTask.promise;
+        if (cancelled) return;
+
+        for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber += 1) {
+          if (cancelled) return;
+
+          const page = await pdfDocument.getPage(pageNumber);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const availableWidth = Math.max(280, (container.clientWidth || window.innerWidth) - 20);
+          const scale = Math.min(1.6, availableWidth / baseViewport.width);
+          const viewport = page.getViewport({ scale });
+          const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+
+          const pageWrapper = document.createElement("div");
+          pageWrapper.style.width = "100%";
+          pageWrapper.style.display = "flex";
+          pageWrapper.style.justifyContent = "center";
+          pageWrapper.style.padding = "10px 0";
+          pageWrapper.style.marginBottom = "12px";
+          pageWrapper.style.background = "#e5e7eb";
+
+          const canvas = document.createElement("canvas");
+          const context = canvas.getContext("2d", { alpha: false });
+          canvas.width = Math.floor(viewport.width * pixelRatio);
+          canvas.height = Math.floor(viewport.height * pixelRatio);
+          canvas.style.width = `${Math.floor(viewport.width)}px`;
+          canvas.style.height = `${Math.floor(viewport.height)}px`;
+          canvas.style.maxWidth = "100%";
+          canvas.style.height = "auto";
+          canvas.style.display = "block";
+          canvas.style.objectFit = "contain";
+          canvas.style.background = "#ffffff";
+          canvas.style.boxShadow = "0 2px 12px rgba(0,0,0,.12)";
+          pageWrapper.appendChild(canvas);
+          container.appendChild(pageWrapper);
+
+          const renderTask = page.render({
+            canvasContext: context,
+            viewport,
+            transform: pixelRatio === 1 ? null : [pixelRatio, 0, 0, pixelRatio, 0, 0],
+          });
+          renderTasks.push(renderTask);
+          await renderTask.promise;
+        }
+
+        if (!cancelled) setLoading(false);
+      } catch (renderError) {
+        if (!cancelled) {
+          console.error("PDF canvas preview error:", renderError);
+          setError(renderError?.message || "PDF preview load nahi ho paayi.");
+          setLoading(false);
+        }
+      }
+    };
+
+    renderPdf();
+
+    return () => {
+      cancelled = true;
+      renderTasks.forEach((task) => {
+        try { task.cancel(); } catch { /* render may already be complete */ }
+      });
+      try { loadingTask?.destroy(); } catch { /* ignore cleanup errors */ }
+      try { pdfDocument?.destroy(); } catch { /* ignore cleanup errors */ }
+      if (container) container.replaceChildren();
+    };
+  }, [url]);
+
+  return (
+    <div className="relative min-h-0 flex-1 overflow-y-auto bg-slate-200 p-2 sm:p-4">
+      {loading && (
+        <div className="sticky top-2 z-10 mx-auto mb-3 w-fit rounded-xl bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow">
+          Loading PDF preview...
+        </div>
+      )}
+      {error ? (
+        <div className="mx-auto mt-6 max-w-xl rounded-xl bg-white p-5 text-center text-sm font-medium text-red-600">
+          {error}
+        </div>
+      ) : null}
+      <div ref={containerRef} className="mx-auto w-full max-w-4xl" />
+    </div>
+  );
 };
 
 const BPharm = () => {
@@ -977,64 +1097,17 @@ const BPharm = () => {
         }
       );
 
-      // Do not trust the response MIME header alone: some servers return PDF
-      // bytes as application/octet-stream. Detect the real file from its signature.
-      const responseContentType = String(response.headers?.["content-type"] || "application/octet-stream")
+      const contentType = String(response.headers?.["content-type"] || "application/octet-stream")
         .split(";")[0].trim().toLowerCase();
-      const responseBlob = response.data instanceof Blob
-        ? response.data
-        : new Blob([response.data]);
+      const blob = response.data instanceof Blob
+        ? new Blob([response.data], { type: contentType })
+        : new Blob([response.data], { type: contentType });
 
-      const signatureBytes = await responseBlob.slice(0, 1024).arrayBuffer();
-      const signatureText = new TextDecoder("utf-8", { fatal: false }).decode(signatureBytes);
-      const isPdfSignature = /^\\s*%PDF-/.test(signatureText);
-      const contentType = isPdfSignature ? "application/pdf" : responseContentType;
-
-      // Re-wrap with the correct MIME type so desktop and mobile browsers
-      // recognize a PDF instead of showing a generic "Open file" prompt.
-      const blob = new Blob([responseBlob], { type: contentType });
-
-      const encodedFileName = response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`;
-      let fileName = encodedFileName;
-      try { fileName = decodeURIComponent(encodedFileName); } catch { /* use original header value */ }
-      if (isPdfSignature && !/\\.pdf$/i.test(fileName)) fileName = `${fileName}.pdf`;
-      const fileExtension = fileName.includes(".")
-        ? fileName.split(".").pop().toLowerCase()
-        : "";
-
-      if (!isPdfSignature && responseContentType === "application/pdf") {
-        throw new Error("Server ne PDF content-type bheja hai, lekin response ke andar valid PDF (%PDF-) data nahi mila. Backend sample route check karna hoga.");
-      }
-      const isDownloadOnly = response.headers?.["x-preview-download-only"] === "true";
-      const textExtensions = ["txt", "json", "js", "jsx", "ts", "tsx", "css", "html", "htm", "xml", "csv", "md", "log", "yaml", "yml"];
-      const isTextFile = !isDownloadOnly && (
-        textExtensions.includes(fileExtension) ||
-        contentType.startsWith("text/") ||
-        ["application/json", "application/xml", "application/javascript"].includes(contentType)
-      );
-
-      let textContent = "";
-      let previewKind = "file";
-      if (isTextFile) {
-        textContent = await blob.text();
-        if (fileExtension === "json" || contentType === "application/json") {
-          try {
-            textContent = JSON.stringify(JSON.parse(textContent), null, 2);
-          } catch {
-            // Show the original text if the JSON file is not valid JSON.
-          }
-        }
-        previewKind = "text";
-      } else if (contentType === "application/pdf" || fileExtension === "pdf") {
-        previewKind = "pdf";
-      } else if (contentType.startsWith("image/")) {
-        previewKind = "image";
-      } else if (contentType.startsWith("audio/")) {
-        previewKind = "audio";
-      } else if (contentType.startsWith("video/")) {
-        previewKind = "video";
-      } else if (isDownloadOnly) {
-        previewKind = "download";
+      if (contentType.includes("application/json")) {
+        const messageText = await blob.text();
+        let message = "Sample file available nahi hai.";
+        try { message = JSON.parse(messageText)?.message || message; } catch { /* keep fallback */ }
+        throw new Error(message);
       }
 
       const url = URL.createObjectURL(blob);
@@ -1044,10 +1117,8 @@ const BPharm = () => {
         subject: firstSubject || category,
         url,
         contentType,
-        fileName,
-        textContent,
-        previewKind,
-        downloadOnly: isDownloadOnly,
+        fileName: decodeURIComponent(response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`),
+        downloadOnly: response.headers?.["x-preview-download-only"] === "true",
       });
     } catch (error) {
       console.error("Semester sample preview failed:", error);
@@ -2177,39 +2248,24 @@ const BPharm = () => {
                 <button type="button" onClick={closeSemesterSamplePreview} className="rounded-lg bg-gray-100 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-200">Close</button>
               </div>
             </div>
-            {semesterSamplePreview.previewKind === "text" ? (
-              <div className="min-h-0 flex-1 overflow-auto bg-slate-950 p-3 sm:p-5">
-                <pre className="whitespace-pre-wrap break-words text-left font-mono text-xs leading-6 text-green-100 sm:text-sm">{semesterSamplePreview.textContent}</pre>
+            {semesterSamplePreview.downloadOnly ? (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-gray-50 p-6 text-center">
+                <FileText className="h-12 w-12 text-blue-500" />
+                <p className="text-sm font-semibold text-gray-800">This file type cannot be displayed in the browser.</p>
+                <a href={semesterSamplePreview.url} download={semesterSamplePreview.fileName} className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Download and Open File</a>
               </div>
-            ) : semesterSamplePreview.previewKind === "image" ? (
+            ) : semesterSamplePreview.contentType?.startsWith("image/") ? (
               <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-gray-100 p-3">
                 <img src={semesterSamplePreview.url} alt={semesterSamplePreview.fileName} className="max-h-full max-w-full object-contain" />
               </div>
-            ) : semesterSamplePreview.previewKind === "audio" ? (
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 bg-gray-100 p-6">
-                <FileText className="h-12 w-12 text-blue-500" />
-                <audio controls className="w-full max-w-xl" src={semesterSamplePreview.url}>Your browser does not support audio playback.</audio>
-              </div>
-            ) : semesterSamplePreview.previewKind === "video" ? (
-              <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-2">
-                <video controls playsInline className="max-h-full max-w-full" src={semesterSamplePreview.url}>Your browser does not support video playback.</video>
-              </div>
-            ) : semesterSamplePreview.previewKind === "pdf" ? (
-              <iframe title={`Semester ${semesterSamplePreview.semester} sample file`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
+            ) : semesterSamplePreview.contentType === "application/pdf" ? (
+              <PdfCanvasPreview url={semesterSamplePreview.url} />
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-gray-50 p-6 text-center">
-                <FileText className="h-12 w-12 text-blue-500" />
-                <p className="text-sm font-semibold text-gray-800">This file needs a compatible app to open.</p>
-                <p className="max-w-lg text-xs text-gray-500">Tap Open File to try your device's file viewer, or download it and open it with an installed app.</p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <a href={semesterSamplePreview.url} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Open File</a>
-                  <a href={semesterSamplePreview.url} download={semesterSamplePreview.fileName} className="rounded-lg border border-blue-200 bg-white px-5 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50">Download</a>
-                </div>
-              </div>
+              <iframe title={`Semester ${semesterSamplePreview.semester} sample file`} src={semesterSamplePreview.url} className="min-h-0 w-full flex-1 bg-gray-100" />
             )}
             <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-center">
-              <p className="text-sm font-bold text-gray-800">{semesterSamplePreview.previewKind === "pdf" ? "Unlock Full PDF" : "Sample File Preview"}</p>
-              <p className="mt-1 text-xs text-gray-500">{semesterSamplePreview.previewKind === "pdf" ? "First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF." : "Text, JSON, images, audio and video open in this preview. Other formats can be opened with a compatible device app."}</p>
+              <p className="text-sm font-bold text-gray-800">{semesterSamplePreview.contentType === "application/pdf" ? "Unlock Full PDF" : "Sample File Preview"}</p>
+              <p className="mt-1 text-xs text-gray-500">{semesterSamplePreview.contentType === "application/pdf" ? "First 1–2 pages are available as a sample. Unlock this semester to access the complete PDF." : "Preview is showing the first uploaded file for this category and semester. Unsupported formats can be downloaded and opened with a compatible app."}</p>
             </div>
           </div>
         </div>

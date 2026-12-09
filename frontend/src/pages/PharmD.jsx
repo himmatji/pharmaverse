@@ -40,6 +40,11 @@ import {
   Activity,
 } from "lucide-react";
 
+import * as pdfjsLib from "pdfjs-dist";
+import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+
 const API_BASE = import.meta.env.VITE_API_URL || "https://api.pharmaverse.co.in";
 
 // ========== CATEGORIES ==========
@@ -97,6 +102,89 @@ const unitColors = [
   { gradient: "from-pink-500 to-rose-500", glow: "rgba(236,72,153,0.25)", bg: "from-pink-50 to-rose-50" },
 ];
 
+
+// Responsive in-page PDF renderer (works on desktop and mobile without browser PDF plugins).
+const PdfCanvasPreview = ({ url }) => {
+  const containerRef = useRef(null);
+  const [status, setStatus] = useState("Loading PDF...");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    let pdf = null;
+    const renderTasks = [];
+
+    const renderPdf = async () => {
+      setStatus("Loading PDF...");
+      setError("");
+      try {
+        const loadingTask = pdfjsLib.getDocument({ url, isEvalSupported: false });
+        pdf = await loadingTask.promise;
+        if (cancelled) {
+          await pdf.destroy();
+          return;
+        }
+
+        const container = containerRef.current;
+        if (!container) return;
+        container.replaceChildren();
+
+        for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+          if (cancelled) break;
+          const page = await pdf.getPage(pageNumber);
+          const baseViewport = page.getViewport({ scale: 1 });
+          const availableWidth = Math.max(280, (container.clientWidth || 800) - 24);
+          const fitScale = Math.min(1.5, availableWidth / baseViewport.width);
+          const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+          const renderScale = fitScale * pixelRatio;
+          const viewport = page.getViewport({ scale: renderScale });
+          const canvas = document.createElement("canvas");
+          const context = canvas.getContext("2d", { alpha: false });
+          canvas.width = Math.floor(viewport.width);
+          canvas.height = Math.floor(viewport.height);
+          canvas.style.width = `${Math.floor(baseViewport.width * fitScale)}px`;
+          canvas.style.height = `${Math.floor(baseViewport.height * fitScale)}px`;
+          canvas.style.maxWidth = "100%";
+          canvas.style.display = "block";
+          canvas.style.margin = "0 auto 16px";
+          canvas.style.background = "#fff";
+          canvas.style.boxShadow = "0 2px 12px rgba(0,0,0,.12)";
+          container.appendChild(canvas);
+
+          const task = page.render({ canvasContext: context, viewport });
+          renderTasks.push(task);
+          await task.promise;
+        }
+        if (!cancelled) setStatus("");
+      } catch (err) {
+        if (!cancelled) {
+          console.error("PDF preview render failed:", err);
+          setError("PDF preview load nahi ho paaya. File valid PDF honi chahiye.");
+          setStatus("");
+        }
+      }
+    };
+
+    renderPdf();
+    return () => {
+      cancelled = true;
+      renderTasks.forEach((task) => {
+        try { task.cancel(); } catch {}
+      });
+      if (pdf) pdf.destroy().catch(() => {});
+    };
+  }, [url]);
+
+  return (
+    <div className="relative min-h-[55vh] max-h-[75vh] overflow-auto bg-slate-200 p-3 sm:p-5">
+      {status && <p className="py-4 text-center text-sm font-medium text-slate-600">{status}</p>}
+      {error && <p className="py-8 text-center text-sm font-medium text-red-600">{error}</p>}
+      <div ref={containerRef} className="mx-auto w-full max-w-4xl" />
+    </div>
+  );
+};
+
+
 const PharmD = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -125,6 +213,7 @@ const PharmD = () => {
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingLoadedForCategory, setPricingLoadedForCategory] = useState(null);
   const [pendingNavbarYear, setPendingNavbarYear] = useState(null);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   // Direct files for Crash Course / PYQs
   const [directFiles, setDirectFiles] = useState([]);
@@ -826,8 +915,7 @@ const PharmD = () => {
     }
   };
 
-  // Public sample preview: first matching Pharm.D file for the selected year/category.
-  // This endpoint is public and does not unlock or alter paid access.
+  // Public sample preview opens inside the page so mobile browsers do not depend on popups.
   const handlePharmDSamplePreview = async (year) => {
     if (!selectedCategory) return;
     const subject = selectedCategory === "Notes"
@@ -840,20 +928,16 @@ const PharmD = () => {
         { params: { category: selectedCategory, subject }, responseType: "blob" }
       );
       if (!response.data || !response.data.size) throw new Error("Sample file empty hai.");
+      const header = await response.data.slice(0, 5).text();
+      if (header !== "%PDF-") throw new Error("Uploaded sample file valid PDF nahi hai.");
       const blobUrl = URL.createObjectURL(response.data);
-      const previewWindow = window.open(blobUrl, "_blank", "noopener,noreferrer");
-      if (!previewWindow) {
-        URL.revokeObjectURL(blobUrl);
-        toast.error("Please allow popups to preview the sample.", { id: "pharmd-sample-preview" });
-        return;
-      }
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-      toast.success("Sample preview opened.", { id: "pharmd-sample-preview" });
+      setPdfPreview({ url: blobUrl, title: `Pharm.D ${selectedCategory} - Year ${year} Sample` });
+      toast.success("Sample preview ready.", { id: "pharmd-sample-preview" });
     } catch (error) {
       console.error("Pharm.D sample preview failed:", error);
       toast.error(error.response?.status === 404
         ? "Is year ka sample upload nahi mila."
-        : "Sample preview load nahi ho paaya.", { id: "pharmd-sample-preview" });
+        : error.message || "Sample preview load nahi ho paaya.", { id: "pharmd-sample-preview" });
     }
   };
 
@@ -1084,14 +1168,10 @@ const PharmD = () => {
         `${API_BASE}/api/admin/public/preview/note/${item._id}`,
         { headers: { Authorization: `Bearer ${token}` }, responseType: "blob" }
       );
+      const header = await response.data.slice(0, 5).text();
+      if (header !== "%PDF-") throw new Error("Downloaded file valid PDF nahi hai.");
       const blobUrl = URL.createObjectURL(response.data);
-      const previewWindow = window.open(blobUrl, "_blank", "noopener,noreferrer");
-      if (!previewWindow) {
-        URL.revokeObjectURL(blobUrl);
-        toast.error("Please allow popups to preview the PDF");
-        return;
-      }
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      setPdfPreview({ url: blobUrl, title: item.title || item.fileName || "Pharm.D PDF Preview" });
     } catch (error) {
       toast.error(error.response?.status === 403
         ? "Is PDF ke liye payment required hai."
@@ -1856,6 +1936,12 @@ const PharmD = () => {
     );
   };
 
+  useEffect(() => {
+    return () => {
+      if (pdfPreview?.url) URL.revokeObjectURL(pdfPreview.url);
+    };
+  }, [pdfPreview]);
+
   // ========== PROGRESS INDICATOR ==========
   const renderProgress = () => {
     const steps = isDirectFilesCategory()
@@ -1924,6 +2010,24 @@ const PharmD = () => {
           error: { duration: 4000, style: { background: "#ef4444", color: "#fff" } },
         }}
       />
+
+      {pdfPreview && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 p-2 sm:p-5">
+          <div className="flex max-h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <h3 className="min-w-0 truncate text-sm font-bold text-slate-800 sm:text-base">{pdfPreview.title}</h3>
+              <button
+                type="button"
+                onClick={() => setPdfPreview(null)}
+                className="shrink-0 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200"
+              >
+                Close ✕
+              </button>
+            </div>
+            <PdfCanvasPreview url={pdfPreview.url} />
+          </div>
+        </div>
+      )}
 
       {purchaseConfirmation && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
