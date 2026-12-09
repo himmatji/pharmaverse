@@ -16,6 +16,7 @@ const Notice = require("../models/Notice");
 const Payment = require("../models/Payment");
 const CoursePrice = require("../models/CoursePrice");
 // Backward-compatible schema extension for independently managed access durations.
+// Composite fields are optional here so older single-unit records remain readable.
 if (!CoursePrice.schema.path("contentDurations")) {
   CoursePrice.schema.add({
     contentDurations: [{
@@ -25,8 +26,14 @@ if (!CoursePrice.schema.path("contentDurations")) {
       year: { type: String, default: "" },
       language: { type: String, default: "" },
       specialization: { type: String, default: "" },
-      durationValue: { type: Number, required: true, min: 0.001 },
-      durationUnit: { type: String, enum: ["minutes", "hours", "days", "months", "years"], required: true },
+      durationYears: { type: Number, min: 0 },
+      durationMonths: { type: Number, min: 0 },
+      durationDays: { type: Number, min: 0 },
+      durationHours: { type: Number, min: 0 },
+      durationMinutes: { type: Number, min: 0 },
+      // Legacy fields retained only to read/migrate records saved by older versions.
+      durationValue: { type: Number, min: 0 },
+      durationUnit: { type: String, enum: ["minutes", "hours", "days", "months", "years"] },
       updatedAt: { type: Date, default: Date.now },
       updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }
     }]
@@ -4320,8 +4327,8 @@ const adminCanManageContentPrice = (admin, contentPrice) => {
 // =========================================================
 const normalizeContentDurations = (input) => {
   if (!Array.isArray(input)) return { error: "contentDurations must be an array" };
-  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD"];
-  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs"];
+  const allowedCourses = ["B.Pharm", "D.Pharm", "M.Pharm", "Pharm.D", "PhD", "Interview Material"];
+  const allowedCategories = ["Notes", "Exam Crash Course", "PYQs", "Interview Material"];
   const fields = ["durationYears", "durationMonths", "durationDays", "durationHours", "durationMinutes"];
   const seen = new Set();
   const value = [];
@@ -4336,8 +4343,10 @@ const normalizeContentDurations = (input) => {
     const parts = {};
     fields.forEach((field) => { parts[field] = Number(item[field] ?? 0); });
 
-    // Backward compatibility for clients still sending a single value/unit.
-    if (fields.every((field) => parts[field] === 0) && item.durationValue !== undefined) {
+    // Migrate legacy records only when the client did not send composite fields.
+    // Explicit 0/0/0/0/0 is a valid admin setting and must never be overwritten.
+    const hasCompositeFields = fields.some((field) => Object.prototype.hasOwnProperty.call(item, field));
+    if (!hasCompositeFields && item.durationValue !== undefined && item.durationValue !== null) {
       const legacyUnit = String(item.durationUnit || "").trim().toLowerCase();
       const legacyField = ({ years: "durationYears", months: "durationMonths", days: "durationDays", hours: "durationHours", minutes: "durationMinutes" })[legacyUnit];
       if (legacyField) parts[legacyField] = Number(item.durationValue);
@@ -4345,9 +4354,8 @@ const normalizeContentDurations = (input) => {
 
     const numbers = fields.map((field) => parts[field]);
     if (!allowedCourses.includes(course) || !allowedCategories.includes(category) ||
-        numbers.some((number) => !Number.isFinite(number) || number < 0) ||
-        !numbers.some((number) => number > 0)) {
-      return { error: "Invalid duration. Enter any non-negative number in Years, Months, Days, Hours or Minutes, and set at least one value above zero." };
+        numbers.some((number) => !Number.isFinite(number) || number < 0)) {
+      return { error: "Invalid duration. Enter non-negative numbers in Years, Months, Days, Hours or Minutes. Zero and decimal values are allowed; there is no maximum duration." };
     }
     if ((["B.Pharm", "M.Pharm", "PhD"].includes(course) && (!semester || year)) ||
         (["D.Pharm", "Pharm.D"].includes(course) && (!year || semester)) ||

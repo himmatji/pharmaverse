@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 
 /*
@@ -166,15 +167,17 @@ const ContentDurationSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // All duration units accept whole or fractional positive values.
+    // All duration units accept zero, decimals and large values.
+    // No maximum duration limit.
     durationYears: { type: Number, default: 0, min: 0 },
     durationMonths: { type: Number, default: 0, min: 0 },
     durationDays: { type: Number, default: 0, min: 0 },
     durationHours: { type: Number, default: 0, min: 0 },
     durationMinutes: { type: Number, default: 0, min: 0 },
 
-    // Legacy single-unit fields retained so old saved records remain readable.
-    durationValue: { type: Number, default: undefined, min: 0.001 },
+    // Legacy single-unit fields retained for backward compatibility.
+    // Zero and decimal values are allowed.
+    durationValue: { type: Number, default: undefined, min: 0 },
     durationUnit: {
       type: String,
       enum: ["minutes", "hours", "days", "months", "years"],
