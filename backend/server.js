@@ -98,6 +98,15 @@ app.use(
    and store the corresponding public URL in Notice.imageUrl.
 ============================================================ */
 
+// Keep disk-backed course/interview files out of the public static directory.
+// They must be served only through the access-controlled admin API routes.
+app.use("/uploads/direct-files", (req, res) => {
+  return res.status(404).json({
+    success: false,
+    message: "File not found",
+  });
+});
+
 app.use(
   "/uploads",
   express.static(UPLOADS_DIR, {

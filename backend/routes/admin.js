@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 
 const User = require("../models/User");
 const Admin = require("../models/Admin");
@@ -327,6 +328,33 @@ const DIRECT_UPLOAD_DIR =
 
 fs.mkdirSync(DIRECT_UPLOAD_DIR, { recursive: true });
 
+// Interview Material uses the same private disk directory. Chunk staging is
+// kept in a hidden subdirectory and is never exposed through /uploads.
+const INTERVIEW_UPLOAD_DIR = path.join(DIRECT_UPLOAD_DIR, "interview-materials");
+const INTERVIEW_CHUNK_DIR = path.join(DIRECT_UPLOAD_DIR, ".interview-chunks");
+const INTERVIEW_MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5 GB
+const INTERVIEW_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB
+fs.mkdirSync(INTERVIEW_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(INTERVIEW_CHUNK_DIR, { recursive: true });
+
+const safeInterviewPath = (filePath) => {
+  if (!filePath) return null;
+  const resolved = path.resolve(filePath);
+  const root = path.resolve(INTERVIEW_UPLOAD_DIR) + path.sep;
+  return resolved.startsWith(root) ? resolved : null;
+};
+
+const getInterviewFileBuffer = (material) => {
+  if (material?.filePath) {
+    const safePath = safeInterviewPath(material.filePath);
+    if (!safePath || !fs.existsSync(safePath)) return null;
+    return fs.readFileSync(safePath);
+  }
+  const raw = String(material?.fileData || "");
+  const match = raw.match(/^data:([^;]+);base64,(.+)$/);
+  return match ? Buffer.from(match[2], "base64") : null;
+};
+
 const DIRECT_MAX_FILE_SIZE =
   5 * 1024 * 1024 * 1024; // 5 GB
 
@@ -580,10 +608,35 @@ const upload = multer({
    ========================================================= */
 
 const interviewUpload = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, INTERVIEW_UPLOAD_DIR),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || "").slice(0, 20);
+      cb(null, `${crypto.randomUUID()}${ext}`);
+    }
+  }),
   limits: {
-    fileSize: 300 * 1024 * 1024
+    fileSize: INTERVIEW_MAX_FILE_SIZE
   }
+});
+
+const interviewChunkUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, cb) => {
+      const id = String(req.params.uploadId || "");
+      if (!/^[a-f0-9-]{36}$/i.test(id)) return cb(new Error("Invalid upload ID"));
+      const dir = path.join(INTERVIEW_CHUNK_DIR, id);
+      fs.mkdir(dir, { recursive: true }, (error) => cb(error, dir));
+    },
+    filename: (req, _file, cb) => {
+      const index = Number(req.params.index);
+      if (!Number.isInteger(index) || index < 0 || index > 1000) {
+        return cb(new Error("Invalid chunk index"));
+      }
+      cb(null, `${String(index).padStart(5, "0")}.part`);
+    }
+  }),
+  limits: { fileSize: INTERVIEW_CHUNK_SIZE }
 });
 
 /* =========================================================
@@ -6084,36 +6137,31 @@ router.get(
   }
 );
 
-// Admin: upload interview material
+// Admin: upload interview material (legacy single-request clients remain supported).
 router.post(
   "/interview-materials",
   adminAuth,
   interviewUpload.single("file"),
   async (req, res) => {
+    let savedPath = req.file?.path || "";
     try {
       if (!req.file) {
-        return res.status(400).json({
-          success: false,
-          message: "No file uploaded"
-        });
+        return res.status(400).json({ success: false, message: "No file uploaded" });
       }
-
-      const title = String(
-        req.body?.title || req.file.originalname || "Interview Material"
-      ).trim();
-
+      const title = String(req.body?.title || req.file.originalname || "Interview Material").trim();
       const description = String(req.body?.description || "").trim();
-
-      const fileData =
-        `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
-
+      if (!title) {
+        fs.unlink(savedPath, () => {});
+        return res.status(400).json({ success: false, message: "Title is required" });
+      }
       const material = await InterviewMaterial.create({
         title,
         description,
         fileName: req.file.originalname,
         fileType: req.file.mimetype || "application/octet-stream",
         fileSize: `${(req.file.size / 1024 / 1024).toFixed(2)} MB`,
-        fileData,
+        fileData: "",
+        filePath: savedPath,
         uploadedBy: req.admin?.id || null,
         uploadedByName: req.admin?.name || "",
         uploadedByRole: req.admin?.role || "",
@@ -6122,18 +6170,14 @@ router.post(
         createdAt: new Date(),
         updatedAt: new Date()
       });
-
+      savedPath = "";
       return res.status(201).json({
         success: true,
         message: "Interview material uploaded successfully",
         data: {
-          _id: material._id,
-          id: material._id,
-          title: material.title,
-          description: material.description,
-          fileName: material.fileName,
-          fileType: material.fileType,
-          fileSize: material.fileSize,
+          _id: material._id, id: material._id, title: material.title,
+          description: material.description, fileName: material.fileName,
+          fileType: material.fileType, fileSize: material.fileSize,
           createdAt: material.createdAt,
           uploadedBy: material.uploadedBy ? String(material.uploadedBy) : "",
           uploadedByName: material.uploadedByName || "",
@@ -6141,15 +6185,147 @@ router.post(
         }
       });
     } catch (error) {
+      if (savedPath) fs.unlink(savedPath, () => {});
       console.error("Interview material upload error:", error);
-      return res.status(500).json({
-        success: false,
-        message: "Interview material upload failed",
-        error: error.message
-      });
+      return res.status(500).json({ success: false, message: "Interview material upload failed", error: error.message });
     }
   }
 );
+
+// Chunked upload protocol: start -> PUT chunks -> complete. Each request is 10 MB max.
+router.post("/interview-materials/chunks/start", adminAuth, async (req, res) => {
+  try {
+    const title = String(req.body?.title || "").trim();
+    const description = String(req.body?.description || "").trim();
+    const fileName = path.basename(String(req.body?.fileName || "")).slice(0, 255);
+    const fileType = String(req.body?.fileType || "application/octet-stream").slice(0, 150);
+    const fileSize = Number(req.body?.fileSize);
+    const totalChunks = Number(req.body?.totalChunks);
+    if (!title || !fileName || !Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > INTERVIEW_MAX_FILE_SIZE || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 513) {
+      return res.status(400).json({ success: false, message: "Invalid upload metadata or file exceeds 5 GB" });
+    }
+    if (Math.ceil(fileSize / INTERVIEW_CHUNK_SIZE) !== totalChunks) {
+      return res.status(400).json({ success: false, message: "Chunk count does not match file size" });
+    }
+    const uploadId = crypto.randomUUID();
+    const dir = path.join(INTERVIEW_CHUNK_DIR, uploadId);
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.writeFile(path.join(dir, "metadata.json"), JSON.stringify({
+      title, description, fileName, fileType, fileSize, totalChunks,
+      adminId: String(req.admin?.id || ""), adminName: req.admin?.name || "",
+      adminRole: req.admin?.role || "", createdAt: Date.now()
+    }), { flag: "wx" });
+    return res.status(201).json({ success: true, uploadId, chunkSize: INTERVIEW_CHUNK_SIZE, totalChunks });
+  } catch (error) {
+    console.error("Interview chunk start error:", error);
+    return res.status(500).json({ success: false, message: "Could not start upload" });
+  }
+});
+
+router.put("/interview-materials/chunks/:uploadId/:index", adminAuth, (req, res, next) => {
+  const id = String(req.params.uploadId || "");
+  const index = Number(req.params.index);
+  if (!/^[a-f0-9-]{36}$/i.test(id) || !Number.isInteger(index) || index < 0 || index > 512) {
+    return res.status(400).json({ success: false, message: "Invalid upload ID or chunk index" });
+  }
+  next();
+}, interviewChunkUpload.single("chunk"), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: "Chunk file is required" });
+    const dir = path.join(INTERVIEW_CHUNK_DIR, req.params.uploadId);
+    const metadataPath = path.join(dir, "metadata.json");
+    if (!fs.existsSync(metadataPath)) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(404).json({ success: false, message: "Upload session not found" });
+    }
+    const metadata = JSON.parse(await fs.promises.readFile(metadataPath, "utf8"));
+    if (metadata.adminId !== String(req.admin?.id || "")) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(403).json({ success: false, message: "Upload session owner mismatch" });
+    }
+    const expectedSize = Number(req.params.index) === metadata.totalChunks - 1
+      ? metadata.fileSize - (metadata.totalChunks - 1) * INTERVIEW_CHUNK_SIZE
+      : INTERVIEW_CHUNK_SIZE;
+    if (req.file.size !== expectedSize) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ success: false, message: "Chunk size mismatch" });
+    }
+    return res.json({ success: true, index: Number(req.params.index), size: req.file.size });
+  } catch (error) {
+    console.error("Interview chunk save error:", error);
+    return res.status(500).json({ success: false, message: "Could not save chunk" });
+  }
+});
+
+router.post("/interview-materials/chunks/:uploadId/complete", adminAuth, async (req, res) => {
+  const id = String(req.params.uploadId || "");
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ success: false, message: "Invalid upload ID" });
+  const dir = path.join(INTERVIEW_CHUNK_DIR, id);
+  let finalPath = "";
+  try {
+    const metadata = JSON.parse(await fs.promises.readFile(path.join(dir, "metadata.json"), "utf8"));
+    if (metadata.adminId !== String(req.admin?.id || "")) return res.status(403).json({ success: false, message: "Upload session owner mismatch" });
+    const parts = [];
+    for (let i = 0; i < metadata.totalChunks; i += 1) {
+      const part = path.join(dir, `${String(i).padStart(5, "0")}.part`);
+      const stat = await fs.promises.stat(part).catch(() => null);
+      const expected = i === metadata.totalChunks - 1 ? metadata.fileSize - i * INTERVIEW_CHUNK_SIZE : INTERVIEW_CHUNK_SIZE;
+      if (!stat || stat.size !== expected) return res.status(400).json({ success: false, message: `Chunk ${i} is missing or has an invalid size` });
+      parts.push(part);
+    }
+    finalPath = path.join(INTERVIEW_UPLOAD_DIR, `${crypto.randomUUID()}${path.extname(metadata.fileName).slice(0, 20)}`);
+    const outputHandle = await fs.promises.open(finalPath, "wx");
+    try {
+      for (const part of parts) {
+        for await (const chunk of fs.createReadStream(part)) {
+          await outputHandle.writeFile(chunk);
+        }
+      }
+      await outputHandle.sync();
+    } finally {
+      await outputHandle.close();
+    }
+    const finalStat = await fs.promises.stat(finalPath);
+    if (finalStat.size !== metadata.fileSize) throw new Error("Assembled file size mismatch");
+    const material = await InterviewMaterial.create({
+      title: metadata.title, description: metadata.description,
+      fileName: metadata.fileName, fileType: metadata.fileType,
+      fileSize: `${(metadata.fileSize / 1024 / 1024).toFixed(2)} MB`,
+      fileData: "", filePath: finalPath,
+      uploadedBy: req.admin?.id || null,
+      uploadedByName: req.admin?.name || "", uploadedByRole: req.admin?.role || "",
+      downloadCount: 0, viewCount: 0, createdAt: new Date(), updatedAt: new Date()
+    });
+    finalPath = "";
+    await fs.promises.rm(dir, { recursive: true, force: true });
+    return res.status(201).json({ success: true, message: "Interview material uploaded successfully", data: {
+      _id: material._id, id: material._id, title: material.title,
+      description: material.description, fileName: material.fileName,
+      fileType: material.fileType, fileSize: material.fileSize, createdAt: material.createdAt,
+      uploadedBy: material.uploadedBy ? String(material.uploadedBy) : "",
+      uploadedByName: material.uploadedByName || "", uploadedByRole: material.uploadedByRole || ""
+    }});
+  } catch (error) {
+    if (finalPath) await fs.promises.unlink(finalPath).catch(() => {});
+    console.error("Interview chunk complete error:", error);
+    return res.status(500).json({ success: false, message: "Could not complete Interview Material upload", error: error.message });
+  }
+});
+
+router.delete("/interview-materials/chunks/:uploadId", adminAuth, async (req, res) => {
+  const id = String(req.params.uploadId || "");
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ success: false, message: "Invalid upload ID" });
+  const dir = path.join(INTERVIEW_CHUNK_DIR, id);
+  try {
+    const metadata = JSON.parse(await fs.promises.readFile(path.join(dir, "metadata.json"), "utf8"));
+    if (metadata.adminId !== String(req.admin?.id || "")) return res.status(403).json({ success: false, message: "Upload session owner mismatch" });
+    await fs.promises.rm(dir, { recursive: true, force: true });
+    return res.json({ success: true, message: "Upload cancelled" });
+  } catch (error) {
+    if (error.code === "ENOENT") return res.json({ success: true, message: "Upload session already removed" });
+    return res.status(500).json({ success: false, message: "Could not cancel upload" });
+  }
+});
 
 // Admin: delete interview material
 router.delete(
@@ -6174,6 +6350,12 @@ router.delete(
           message: "Interview material not found"
         });
       }
+
+      // Remove only files inside the dedicated Interview Material directory.
+      const storedPath = safeInterviewPath(deleted.filePath);
+      if (storedPath) await fs.promises.unlink(storedPath).catch((error) => {
+        if (error.code !== "ENOENT") console.error("Interview file cleanup error:", error);
+      });
 
       return res.json({
         success: true,
@@ -6228,25 +6410,27 @@ router.get("/public/sample/interview-pdf/:id", async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid interview PDF ID" });
     }
 
-    const material = await InterviewMaterial.findById(id).select("fileData fileType fileName");
-    if (!material || !material.fileData) {
+    const material = await InterviewMaterial.findById(id).select("fileData filePath fileType fileName");
+    if (!material || (!material.fileData && !material.filePath)) {
       return res.status(404).json({ success: false, message: "Interview PDF not found" });
     }
 
-    const rawData = String(material.fileData);
+    const rawData = String(material.fileData || "");
     const match = rawData.match(/^data:([^;]+);base64,(.+)$/);
-    if (!match) {
+    if (!match && !material.filePath) {
       return res.status(415).json({ success: false, message: "Stored Interview PDF format is invalid" });
     }
 
-    const mimeType = String(match[1] || material.fileType || "").toLowerCase();
+    const mimeType = String(match?.[1] || material.fileType || "").toLowerCase();
     const fileName = String(material.fileName || "interview-sample.pdf");
     if (!mimeType.includes("pdf") && !fileName.toLowerCase().endsWith(".pdf")) {
       return res.status(415).json({ success: false, message: "Sample preview supports PDF files only" });
     }
 
-    const sourceBuffer = Buffer.from(match[2], "base64");
-    if (!sourceBuffer.length) {
+    const sourceBuffer = match
+      ? Buffer.from(match[2], "base64")
+      : getInterviewFileBuffer(material);
+    if (!sourceBuffer || !sourceBuffer.length) {
       return res.status(404).json({ success: false, message: "Interview PDF is empty" });
     }
 
@@ -6358,11 +6542,8 @@ router.get(
 
       const material = await InterviewMaterial.findById(id);
 
-      if (!material || !material.fileData) {
-        return res.status(404).json({
-          success: false,
-          message: "Interview material file not found"
-        });
+      if (!material || (!material.fileData && !material.filePath)) {
+        return res.status(404).json({ success: false, message: "Interview material file not found" });
       }
 
       if (!(await hasInterviewMaterialAccess(req.user))) {
@@ -6373,23 +6554,16 @@ router.get(
         });
       }
 
-      const match = String(material.fileData).match(
-        /^data:([^;]+);base64,(.+)$/
-      );
-
-      if (!match) {
-        return res.status(500).json({
-          success: false,
-          message: "Invalid stored interview material"
-        });
+      const match = String(material.fileData || "").match(/^data:([^;]+);base64,(.+)$/);
+      const mimeType = match?.[1] || material.fileType || "application/octet-stream";
+      const diskPath = safeInterviewPath(material.filePath);
+      if (material.filePath && (!diskPath || !fs.existsSync(diskPath))) {
+        return res.status(404).json({ success: false, message: "Stored interview file is missing" });
       }
-
-      const mimeType =
-        match[1] ||
-        material.fileType ||
-        "application/octet-stream";
-
-      const buffer = Buffer.from(match[2], "base64");
+      if (!match && !diskPath) {
+        return res.status(500).json({ success: false, message: "Invalid stored interview material" });
+      }
+      const buffer = match ? Buffer.from(match[2], "base64") : null;
 
       const safeFileName =
         String(material.fileName || "interview-material")
@@ -6397,18 +6571,17 @@ router.get(
           .trim() || "interview-material";
 
       res.setHeader("Content-Type", mimeType);
-      res.setHeader("Content-Length", buffer.length);
-      res.setHeader(
-        "Content-Disposition",
-        `inline; filename="${safeFileName}"`
-      );
+      if (buffer) res.setHeader("Content-Length", buffer.length);
+      else res.setHeader("Content-Length", (await fs.promises.stat(diskPath)).size);
+      res.setHeader("Content-Disposition", `inline; filename="${safeFileName}"`);
 
       await InterviewMaterial.findByIdAndUpdate(
         id,
         { $inc: { viewCount: 1 } }
       );
 
-      return res.end(buffer);
+      if (buffer) return res.end(buffer);
+      return fs.createReadStream(diskPath).pipe(res);
     } catch (error) {
       console.error("Interview material preview error:", error);
       return res.status(500).json({
@@ -6437,11 +6610,8 @@ router.get(
 
       const material = await InterviewMaterial.findById(id);
 
-      if (!material || !material.fileData) {
-        return res.status(404).json({
-          success: false,
-          message: "Interview material file not found"
-        });
+      if (!material || (!material.fileData && !material.filePath)) {
+        return res.status(404).json({ success: false, message: "Interview material file not found" });
       }
 
       if (!(await hasInterviewMaterialAccess(req.user))) {
@@ -6452,23 +6622,16 @@ router.get(
         });
       }
 
-      const match = String(material.fileData).match(
-        /^data:([^;]+);base64,(.+)$/
-      );
-
-      if (!match) {
-        return res.status(500).json({
-          success: false,
-          message: "Invalid stored interview material"
-        });
+      const match = String(material.fileData || "").match(/^data:([^;]+);base64,(.+)$/);
+      const mimeType = match?.[1] || material.fileType || "application/octet-stream";
+      const diskPath = safeInterviewPath(material.filePath);
+      if (material.filePath && (!diskPath || !fs.existsSync(diskPath))) {
+        return res.status(404).json({ success: false, message: "Stored interview file is missing" });
       }
-
-      const mimeType =
-        match[1] ||
-        material.fileType ||
-        "application/octet-stream";
-
-      const buffer = Buffer.from(match[2], "base64");
+      if (!match && !diskPath) {
+        return res.status(500).json({ success: false, message: "Invalid stored interview material" });
+      }
+      const buffer = match ? Buffer.from(match[2], "base64") : null;
 
       const safeFileName =
         String(material.fileName || "interview-material")
@@ -6476,18 +6639,17 @@ router.get(
           .trim() || "interview-material";
 
       res.setHeader("Content-Type", mimeType);
-      res.setHeader("Content-Length", buffer.length);
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${safeFileName}"`
-      );
+      if (buffer) res.setHeader("Content-Length", buffer.length);
+      else res.setHeader("Content-Length", (await fs.promises.stat(diskPath)).size);
+      res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"`);
 
       await InterviewMaterial.findByIdAndUpdate(
         id,
         { $inc: { downloadCount: 1 } }
       );
 
-      return res.end(buffer);
+      if (buffer) return res.end(buffer);
+      return fs.createReadStream(diskPath).pipe(res);
     } catch (error) {
       console.error("Interview material download error:", error);
       return res.status(500).json({

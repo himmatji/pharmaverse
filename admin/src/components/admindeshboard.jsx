@@ -436,7 +436,8 @@ const getCourseOptions = (course) => {
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const MAX_DIRECT_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
-const MAX_INTERVIEW_FILE_SIZE = 300 * 1024 * 1024;
+const MAX_INTERVIEW_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
+const INTERVIEW_CHUNK_SIZE = 10 * 1024 * 1024; // Must match backend chunk size
 
 // ===================================================================
 // ================== INTERVIEW MATERIAL COMPONENT ===================
@@ -474,7 +475,7 @@ const InterviewMaterial = () => {
     const file = e.target.files[0];
     if (!file) return;
     if (file.size > MAX_INTERVIEW_FILE_SIZE) {
-      alert("❌ File 300MB se badi hai. Chhoti file choose karo.");
+      alert("❌ File 5GB se badi hai. Maximum 5GB file choose karo.");
       e.target.value = "";
       return;
     }
@@ -499,30 +500,72 @@ const InterviewMaterial = () => {
         return;
       }
 
-      const fd = new FormData();
-      fd.append("title", form.title);
-      fd.append("description", form.description);
-      fd.append("file", form.file);
-
-      const res = await axios.post(`${API_URL}/interview-materials`, fd, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "multipart/form-data",
+      // Start a server-side upload session. Each request carries only 10MB,
+      // so large files do not hit Nginx's single-request body-size limit.
+      const totalChunks = Math.ceil(form.file.size / INTERVIEW_CHUNK_SIZE);
+      const startRes = await axios.post(
+        `${API_URL}/interview-materials/chunks/start`,
+        {
+          title: form.title.trim(),
+          description: form.description.trim(),
+          fileName: form.file.name,
+          fileType: form.file.type || "application/octet-stream",
+          fileSize: form.file.size,
+          totalChunks,
         },
-        onUploadProgress: (e) => {
-          setProgress(Math.round((e.loaded * 100) / e.total));
-        },
-      });
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
 
-      if (res.data?.success !== false) {
-        alert("✅ Interview Material upload ho gaya!");
-        setForm({ title: "", description: "", file: null });
-        const fileInput = document.getElementById("interview-file-input");
-        if (fileInput) fileInput.value = "";
-        fetchMaterials();
-      } else {
-        alert("❌ " + (res.data?.message || "Upload failed"));
+      const uploadId = startRes.data?.uploadId;
+      if (!uploadId) throw new Error("Server upload session create nahi hua.");
+
+      let uploadedBytes = 0;
+      try {
+        for (let index = 0; index < totalChunks; index += 1) {
+          const start = index * INTERVIEW_CHUNK_SIZE;
+          const end = Math.min(start + INTERVIEW_CHUNK_SIZE, form.file.size);
+          const chunkBlob = form.file.slice(start, end);
+          const chunkForm = new FormData();
+          chunkForm.append("chunk", chunkBlob, `${form.file.name}.part`);
+
+          await axios.put(
+            `${API_URL}/interview-materials/chunks/${uploadId}/${index}`,
+            chunkForm,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+              onUploadProgress: (event) => {
+                const currentChunkBytes = Math.min(event.loaded || 0, chunkBlob.size);
+                const percent = Math.round(((uploadedBytes + currentChunkBytes) / form.file.size) * 100);
+                setProgress(Math.min(99, percent));
+              },
+            }
+          );
+          uploadedBytes += chunkBlob.size;
+          setProgress(Math.min(99, Math.round((uploadedBytes / form.file.size) * 100)));
+        }
+
+        const completeRes = await axios.post(
+          `${API_URL}/interview-materials/chunks/${uploadId}/complete`,
+          {},
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (completeRes.data?.success === false) {
+          throw new Error(completeRes.data?.message || "Upload complete nahi hua.");
+        }
+      } catch (uploadError) {
+        // Remove incomplete chunks on any chunk/assembly failure.
+        await axios.delete(`${API_URL}/interview-materials/chunks/${uploadId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {});
+        throw uploadError;
       }
+
+      setProgress(100);
+      alert("✅ Interview Material upload ho gaya!");
+      setForm({ title: "", description: "", file: null });
+      const fileInput = document.getElementById("interview-file-input");
+      if (fileInput) fileInput.value = "";
+      await fetchMaterials();
     } catch (err) {
       alert("❌ Upload failed: " + (err.response?.data?.message || err.message));
     } finally {
@@ -554,7 +597,7 @@ const InterviewMaterial = () => {
           </span>
         </h2>
         <p className="text-gray-500 font-['Inter'] text-sm mt-2">
-          Upload interview prep files (PDF, DOC, Video — max 300MB)
+          Upload interview prep files (PDF, DOC, Video — max 5GB, chunked upload)
         </p>
       </div>
 
@@ -588,7 +631,7 @@ const InterviewMaterial = () => {
 
           <div>
             <label className="text-sm font-['Inter'] font-bold text-gray-800 block mb-2">
-              File (max 300MB)
+              File (max 5GB)
             </label>
             <div className="relative">
               <input
@@ -627,7 +670,7 @@ const InterviewMaterial = () => {
                   )}
                 </p>
                 <p className="text-xs text-gray-400 font-['Inter'] mt-1">
-                  PDF, DOC, PPT, Video, ZIP • Max 300MB
+                  PDF, DOC, PPT, Video, ZIP • Max 5GB
                 </p>
               </div>
             </div>

@@ -29,9 +29,18 @@ const InterviewMaterialSchema = new mongoose.Schema(
       default: "",
     },
 
+    // New disk-storage field used by chunked uploads.
+    // Keep optional so older Base64 records continue to work.
+    filePath: {
+      type: String,
+      default: "",
+    },
+
+    // Legacy Base64 field. It is no longer required for new disk uploads,
+    // but remains available for existing records and old upload clients.
     fileData: {
       type: String,
-      required: true,
+      default: "",
     },
 
     downloadCount: {
@@ -61,6 +70,7 @@ const InterviewMaterialSchema = new mongoose.Schema(
 
 InterviewMaterialSchema.methods.incrementDownloads = async function () {
   this.downloadCount = (this.downloadCount || 0) + 1;
+  this.updatedAt = new Date();
   await this.save();
 };
 
