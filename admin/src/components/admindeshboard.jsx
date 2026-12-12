@@ -732,18 +732,10 @@ const InterviewMaterial = () => {
             </div>
           </div>
 
-          {progress > 0 && progress < 100 && (
-            <div className="rounded-2xl bg-violet-50 border border-violet-100 p-4">
-              <div className="flex justify-between text-xs font-['Inter'] text-gray-600 mb-2">
-                <span className="font-semibold">Uploading...</span>
-                <span className="font-bold text-violet-600">{progress}%</span>
-              </div>
-              <div className="w-full h-2.5 bg-white rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-violet-500 to-purple-600 rounded-full transition-all"
-                  style={{ width: `${progress}%` }}
-                ></div>
-              </div>
+          {uploading && (
+            <div className="rounded-2xl bg-violet-50 border border-violet-100 p-4 flex items-center gap-3">
+              <div className="w-5 h-5 border-2 border-violet-600 border-t-transparent rounded-full animate-spin" />
+              <span className="text-sm font-semibold text-violet-700">Uploading file... Please wait.</span>
             </div>
           )}
 
@@ -755,7 +747,7 @@ const InterviewMaterial = () => {
             {uploading ? (
               <>
                 <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                Uploading... {progress}%
+                Uploading file...
               </>
             ) : (
               <>
@@ -2384,18 +2376,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
           </div>
 
           <div className="p-6 sm:p-8">
-            {uploadProgress > 0 && uploadProgress < 100 && (
-              <div className="mb-6 rounded-2xl bg-sky-50 border border-sky-100 p-4 animate-pulse">
-                <div className="flex justify-between text-xs sm:text-sm font-['Inter'] text-gray-600 mb-2">
-                  <span className="font-semibold">Uploading...</span>
-                  <span className="font-bold text-sky-600">{uploadProgress}%</span>
-                </div>
-                <div className="w-full h-2.5 bg-white rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-sky-500 to-blue-600 rounded-full transition-all duration-300"
-                    style={{ width: `${uploadProgress}%` }}
-                  ></div>
-                </div>
+            {uploading && (
+              <div className="mb-6 rounded-2xl bg-sky-50 border border-sky-100 p-4 flex items-center gap-3">
+                <div className="w-5 h-5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
+                <span className="text-sm font-semibold text-sky-700">Uploading file... Please wait.</span>
               </div>
             )}
 
@@ -2679,7 +2663,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 {uploading ? (
                   <>
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                    Uploading... {uploadProgress}%
+                    Uploading file...
                   </>
                 ) : (
                   <>
@@ -3361,8 +3345,6 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     </div>
   );
 };
-
-
 
 
 
