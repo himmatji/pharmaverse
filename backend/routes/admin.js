@@ -1225,7 +1225,9 @@ const handleAdminUpload = async (req, res) => {
 
         filePath: notesPermanentPath,
 
-        isDirectFile: false,
+        
+
+        isDirectFile: true,
 
         isPremium:
           isPremium === "true" ||
