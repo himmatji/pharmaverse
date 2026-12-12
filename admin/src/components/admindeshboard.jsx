@@ -437,7 +437,78 @@ const getCourseOptions = (course) => {
 const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB for every content category
 const MAX_DIRECT_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
 const MAX_INTERVIEW_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
-const INTERVIEW_CHUNK_SIZE = 10 * 1024 * 1024; // Must match backend chunk size
+const INTERVIEW_CHUNK_SIZE = 32 * 1024 * 1024; // Must match backend chunk size
+const ADMIN_CHUNK_SIZE = 32 * 1024 * 1024; // Must match backend admin.js
+const UPLOAD_CONCURRENCY = 4;
+
+
+// Upload chunks concurrently instead of waiting for each request one-by-one.
+// Progress includes bytes sent by active chunks and fully completed chunks.
+const uploadFileChunksParallel = async ({
+  file,
+  chunkSize,
+  concurrency = 4,
+  uploadUrl,
+  headers,
+  onProgress,
+}) => {
+  const totalChunks = Math.ceil(file.size / chunkSize);
+  let nextIndex = 0;
+  let completedBytes = 0;
+  const activeBytes = new Map();
+
+  const updateProgress = () => {
+    let activeTotal = 0;
+    for (const bytes of activeBytes.values()) activeTotal += bytes;
+    const percent = Math.round(((completedBytes + activeTotal) / file.size) * 100);
+    onProgress?.(Math.min(99, percent));
+  };
+
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= totalChunks) return;
+
+      const start = index * chunkSize;
+      const chunk = file.slice(start, Math.min(file.size, start + chunkSize));
+      let lastError = null;
+      let uploaded = false;
+
+      for (let attempt = 1; attempt <= 3 && !uploaded; attempt += 1) {
+        try {
+          // New FormData per attempt avoids retrying a consumed request body.
+          const formData = new FormData();
+          formData.append('chunk', chunk, `${file.name}.part-${index}`);
+          await axios.put(`${uploadUrl}/${index}`, formData, {
+            headers,
+            timeout: 0,
+            onUploadProgress: (event) => {
+              activeBytes.set(index, Math.min(event.loaded || 0, chunk.size));
+              updateProgress();
+            },
+          });
+          uploaded = true;
+          completedBytes += chunk.size;
+          activeBytes.delete(index);
+          updateProgress();
+        } catch (error) {
+          lastError = error;
+          activeBytes.delete(index);
+          updateProgress();
+          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+        }
+      }
+
+      if (!uploaded) throw lastError || new Error(`Chunk ${index + 1} upload failed`);
+    }
+  };
+
+  const workerCount = Math.min(Math.max(1, concurrency), totalChunks);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  onProgress?.(99);
+  return totalChunks;
+};
+
 
 // ===================================================================
 // ================== INTERVIEW MATERIAL COMPONENT ===================
@@ -519,30 +590,15 @@ const InterviewMaterial = () => {
       const uploadId = startRes.data?.uploadId;
       if (!uploadId) throw new Error("Server upload session create nahi hua.");
 
-      let uploadedBytes = 0;
       try {
-        for (let index = 0; index < totalChunks; index += 1) {
-          const start = index * INTERVIEW_CHUNK_SIZE;
-          const end = Math.min(start + INTERVIEW_CHUNK_SIZE, form.file.size);
-          const chunkBlob = form.file.slice(start, end);
-          const chunkForm = new FormData();
-          chunkForm.append("chunk", chunkBlob, `${form.file.name}.part`);
-
-          await axios.put(
-            `${API_URL}/interview-materials/chunks/${uploadId}/${index}`,
-            chunkForm,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-              onUploadProgress: (event) => {
-                const currentChunkBytes = Math.min(event.loaded || 0, chunkBlob.size);
-                const percent = Math.round(((uploadedBytes + currentChunkBytes) / form.file.size) * 100);
-                setProgress(Math.min(99, percent));
-              },
-            }
-          );
-          uploadedBytes += chunkBlob.size;
-          setProgress(Math.min(99, Math.round((uploadedBytes / form.file.size) * 100)));
-        }
+        await uploadFileChunksParallel({
+          file: form.file,
+          chunkSize: INTERVIEW_CHUNK_SIZE,
+          concurrency: UPLOAD_CONCURRENCY,
+          uploadUrl: `${API_URL}/interview-materials/chunks/${uploadId}`,
+          headers: { Authorization: `Bearer ${token}` },
+          onProgress: setProgress,
+        });
 
         const completeRes = await axios.post(
           `${API_URL}/interview-materials/chunks/${uploadId}/complete`,
@@ -2103,7 +2159,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
       }
 
       const file = uploadForm.file;
-      const CHUNK_SIZE = 10 * 1024 * 1024;
+      const CHUNK_SIZE = ADMIN_CHUNK_SIZE;
       const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
       const fields = {
         course: branchName,
@@ -2140,33 +2196,14 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
       if (!uploadId) throw new Error("Server did not return an upload ID");
 
       try {
-        for (let index = 0; index < totalChunks; index += 1) {
-          const chunk = file.slice(index * CHUNK_SIZE, Math.min(file.size, (index + 1) * CHUNK_SIZE));
-          const chunkForm = new FormData();
-          chunkForm.append("chunk", chunk, `${file.name}.part-${index}`);
-
-          let uploaded = false;
-          let lastError = null;
-          for (let attempt = 1; attempt <= 3 && !uploaded; attempt += 1) {
-            try {
-              await axios.put(`${API_URL}/uploads/chunks/${uploadId}/${index}`, chunkForm, {
-                headers,
-                timeout: 0,
-                onUploadProgress: (event) => {
-                  const sentInChunk = Math.min(event.loaded || 0, chunk.size);
-                  const percent = Math.round(((index * CHUNK_SIZE + sentInChunk) / file.size) * 100);
-                  setUploadProgress(Math.min(99, percent));
-                }
-              });
-              uploaded = true;
-            } catch (uploadError) {
-              lastError = uploadError;
-              if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 700 * attempt));
-            }
-          }
-          if (!uploaded) throw lastError || new Error(`Chunk ${index + 1} upload failed`);
-          setUploadProgress(Math.min(99, Math.round(((index + 1) / totalChunks) * 100)));
-        }
+        await uploadFileChunksParallel({
+          file,
+          chunkSize: CHUNK_SIZE,
+          concurrency: UPLOAD_CONCURRENCY,
+          uploadUrl: `${API_URL}/uploads/chunks/${uploadId}`,
+          headers,
+          onProgress: setUploadProgress,
+        });
 
         const response = await axios.post(`${API_URL}/uploads/chunks/${uploadId}/complete`, {}, {
           headers,
@@ -3324,6 +3361,11 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     </div>
   );
 };
+
+
+
+
+
 
 
 

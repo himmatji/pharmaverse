@@ -333,12 +333,12 @@ fs.mkdirSync(DIRECT_UPLOAD_DIR, { recursive: true });
 const INTERVIEW_UPLOAD_DIR = path.join(DIRECT_UPLOAD_DIR, "interview-materials");
 const INTERVIEW_CHUNK_DIR = path.join(DIRECT_UPLOAD_DIR, ".interview-chunks");
 const ADMIN_CHUNK_DIR = path.join(DIRECT_UPLOAD_DIR, ".admin-chunks");
-const ADMIN_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB per request
+const ADMIN_CHUNK_SIZE = 32 * 1024 * 1024; // 32 MB per request; 4 parallel requests on client
 const ADMIN_MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5 GB
 fs.mkdirSync(ADMIN_CHUNK_DIR, { recursive: true });
 
 const INTERVIEW_MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5 GB
-const INTERVIEW_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB
+const INTERVIEW_CHUNK_SIZE = 32 * 1024 * 1024; // 32 MB; must match Admin.jsx
 fs.mkdirSync(INTERVIEW_UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(INTERVIEW_CHUNK_DIR, { recursive: true });
 
@@ -1340,7 +1340,7 @@ router.post("/upload", adminAuth, upload.single("file"), handleAdminUpload);
 
 /* =========================================================
    GENERIC 5GB CHUNKED UPLOAD (ALL ADMIN CONTENT CATEGORIES)
-   Each HTTP request carries at most 10 MB. The completed file is
+   Each HTTP request carries at most 32 MB. The completed file is
    passed through the same validation/save handler as legacy uploads.
 ========================================================= */
 router.post("/uploads/chunks/start", adminAuth, async (req, res) => {
@@ -6352,7 +6352,7 @@ router.post(
   }
 );
 
-// Chunked upload protocol: start -> PUT chunks -> complete. Each request is 10 MB max.
+// Chunked upload protocol: start -> PUT chunks -> complete. Each request is 32 MB max.
 router.post("/interview-materials/chunks/start", adminAuth, async (req, res) => {
   try {
     const title = String(req.body?.title || "").trim();
@@ -7082,6 +7082,8 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
 /* =========================================================
    FINAL EXPORT
 ========================================================= */
+
+
 
 
 
