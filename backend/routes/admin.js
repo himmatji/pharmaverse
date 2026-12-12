@@ -332,6 +332,11 @@ fs.mkdirSync(DIRECT_UPLOAD_DIR, { recursive: true });
 // kept in a hidden subdirectory and is never exposed through /uploads.
 const INTERVIEW_UPLOAD_DIR = path.join(DIRECT_UPLOAD_DIR, "interview-materials");
 const INTERVIEW_CHUNK_DIR = path.join(DIRECT_UPLOAD_DIR, ".interview-chunks");
+const ADMIN_CHUNK_DIR = path.join(DIRECT_UPLOAD_DIR, ".admin-chunks");
+const ADMIN_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB per request
+const ADMIN_MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5 GB
+fs.mkdirSync(ADMIN_CHUNK_DIR, { recursive: true });
+
 const INTERVIEW_MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5 GB
 const INTERVIEW_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB
 fs.mkdirSync(INTERVIEW_UPLOAD_DIR, { recursive: true });
@@ -639,6 +644,25 @@ const interviewChunkUpload = multer({
   limits: { fileSize: INTERVIEW_CHUNK_SIZE }
 });
 
+const adminChunkUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, cb) => {
+      const id = String(req.params.uploadId || "");
+      if (!/^[a-f0-9-]{36}$/i.test(id)) return cb(new Error("Invalid upload ID"));
+      const dir = path.join(ADMIN_CHUNK_DIR, id);
+      fs.mkdir(dir, { recursive: true }, (error) => cb(error, dir));
+    },
+    filename: (req, _file, cb) => {
+      const index = Number(req.params.index);
+      if (!Number.isInteger(index) || index < 0 || index > 600) {
+        return cb(new Error("Invalid chunk index"));
+      }
+      cb(null, `${String(index).padStart(5, "0")}.part`);
+    }
+  }),
+  limits: { fileSize: ADMIN_CHUNK_SIZE }
+});
+
 /* =========================================================
    ADMIN AUTH MIDDLEWARE
 ========================================================= */
@@ -846,11 +870,7 @@ const checkPermission = (
    UPLOAD ROUTE
 ========================================================= */
 
-router.post(
-  "/upload",
-  adminAuth,
-  upload.single("file"),
-  async (req, res) => {
+const handleAdminUpload = async (req, res) => {
     let tempFilePath = "";
 
     try {
@@ -1116,11 +1136,16 @@ router.post(
         });
       }
 
-      const base64Data =
-        fs.readFileSync(tempFilePath).toString("base64");
-
-      const fileData =
-        `data:${file.mimetype};base64,${base64Data}`;
+      // Store every new Notes file on disk. MongoDB stores metadata only;
+      // this avoids BSON's 16MB document limit and supports files up to 5GB.
+      const notesExt = path.extname(file.originalname || "").slice(0, 20);
+      const notesPermanentPath = path.join(
+        DIRECT_UPLOAD_DIR,
+        `${new mongoose.Types.ObjectId().toString()}-${Date.now()}${notesExt}`
+      );
+      fs.renameSync(tempFilePath, notesPermanentPath);
+      tempFilePath = notesPermanentPath;
+      const fileData = "";
 
       let parsedUnits = [];
 
@@ -1198,7 +1223,7 @@ router.post(
 
         fileData,
 
-        filePath: "",
+        filePath: notesPermanentPath,
 
         isDirectFile: false,
 
@@ -1309,9 +1334,135 @@ router.post(
           error.message
       });
     }
-  }
-);
+  };
 
+router.post("/upload", adminAuth, upload.single("file"), handleAdminUpload);
+
+/* =========================================================
+   GENERIC 5GB CHUNKED UPLOAD (ALL ADMIN CONTENT CATEGORIES)
+   Each HTTP request carries at most 10 MB. The completed file is
+   passed through the same validation/save handler as legacy uploads.
+========================================================= */
+router.post("/uploads/chunks/start", adminAuth, async (req, res) => {
+  try {
+    const fileName = String(req.body.fileName || "").trim();
+    const fileType = String(req.body.fileType || "application/octet-stream").trim();
+    const fileSize = Number(req.body.fileSize);
+    const totalChunks = Number(req.body.totalChunks);
+    const fields = req.body.fields && typeof req.body.fields === "object" ? req.body.fields : null;
+
+    if (!fileName || fileName.length > 255 || !Number.isSafeInteger(fileSize) ||
+        fileSize <= 0 || fileSize > ADMIN_MAX_FILE_SIZE || !Number.isInteger(totalChunks) ||
+        totalChunks !== Math.ceil(fileSize / ADMIN_CHUNK_SIZE) || !fields) {
+      return res.status(400).json({ success: false, message: "Invalid upload metadata or file exceeds 5GB" });
+    }
+
+    const uploadId = crypto.randomUUID();
+    const dir = path.join(ADMIN_CHUNK_DIR, uploadId);
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.writeFile(path.join(dir, "metadata.json"), JSON.stringify({
+      fileName, fileType, fileSize, totalChunks, fields
+    }), { flag: "wx" });
+
+    return res.status(201).json({ success: true, uploadId, chunkSize: ADMIN_CHUNK_SIZE, totalChunks });
+  } catch (error) {
+    console.error("Admin chunk start error:", error);
+    return res.status(500).json({ success: false, message: "Could not start upload" });
+  }
+});
+
+router.put("/uploads/chunks/:uploadId/:index", adminAuth, (req, res, next) => {
+  const id = String(req.params.uploadId || "");
+  const index = Number(req.params.index);
+  if (!/^[a-f0-9-]{36}$/i.test(id) || !Number.isInteger(index) || index < 0 || index > 600) {
+    return res.status(400).json({ success: false, message: "Invalid upload ID or chunk index" });
+  }
+  next();
+}, adminChunkUpload.single("chunk"), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: "Chunk missing" });
+    const dir = path.join(ADMIN_CHUNK_DIR, req.params.uploadId);
+    const metadata = JSON.parse(await fs.promises.readFile(path.join(dir, "metadata.json"), "utf8"));
+    const index = Number(req.params.index);
+    if (index >= metadata.totalChunks) {
+      await fs.promises.unlink(req.file.path).catch(() => {});
+      return res.status(400).json({ success: false, message: "Chunk index out of range" });
+    }
+    const expected = index === metadata.totalChunks - 1
+      ? metadata.fileSize - index * ADMIN_CHUNK_SIZE
+      : ADMIN_CHUNK_SIZE;
+    if (req.file.size !== expected) {
+      await fs.promises.unlink(req.file.path).catch(() => {});
+      return res.status(400).json({ success: false, message: "Chunk size mismatch" });
+    }
+    return res.json({ success: true, index });
+  } catch (error) {
+    console.error("Admin chunk save error:", error);
+    return res.status(500).json({ success: false, message: "Could not save chunk" });
+  }
+});
+
+router.post("/uploads/chunks/:uploadId/complete", adminAuth, async (req, res) => {
+  const id = String(req.params.uploadId || "");
+  if (!/^[a-f0-9-]{36}$/i.test(id)) {
+    return res.status(400).json({ success: false, message: "Invalid upload ID" });
+  }
+  const dir = path.join(ADMIN_CHUNK_DIR, id);
+  let mergedPath = "";
+  try {
+    const metadata = JSON.parse(await fs.promises.readFile(path.join(dir, "metadata.json"), "utf8"));
+    mergedPath = path.join(DIRECT_UPLOAD_DIR, `assembled-${id}`);
+    const output = fs.createWriteStream(mergedPath, { flags: "wx" });
+    for (let i = 0; i < metadata.totalChunks; i += 1) {
+      const partPath = path.join(dir, `${String(i).padStart(5, "0")}.part`);
+      const stat = await fs.promises.stat(partPath);
+      const expected = i === metadata.totalChunks - 1
+        ? metadata.fileSize - i * ADMIN_CHUNK_SIZE
+        : ADMIN_CHUNK_SIZE;
+      if (stat.size !== expected) throw new Error(`Missing or invalid chunk ${i}`);
+      await new Promise((resolve, reject) => {
+        const input = fs.createReadStream(partPath);
+        input.on("error", reject);
+        input.on("end", resolve);
+        input.pipe(output, { end: false });
+      });
+    }
+    await new Promise((resolve, reject) => {
+      output.end();
+      output.on("finish", resolve);
+      output.on("error", reject);
+    });
+    const finalStat = await fs.promises.stat(mergedPath);
+    if (finalStat.size !== metadata.fileSize) throw new Error("Assembled file size mismatch");
+
+    const fields = metadata.fields || {};
+    req.body = fields;
+    req.file = {
+      fieldname: "file",
+      originalname: metadata.fileName,
+      encoding: "7bit",
+      mimetype: metadata.fileType,
+      destination: DIRECT_UPLOAD_DIR,
+      filename: path.basename(mergedPath),
+      path: mergedPath,
+      size: finalStat.size
+    };
+    await handleAdminUpload(req, res);
+  } catch (error) {
+    console.error("Admin chunk completion error:", error);
+    if (!res.headersSent) res.status(400).json({ success: false, message: error.message || "Could not complete upload" });
+    if (mergedPath) await fs.promises.unlink(mergedPath).catch(() => {});
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+router.delete("/uploads/chunks/:uploadId", adminAuth, async (req, res) => {
+  const id = String(req.params.uploadId || "");
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ success: false, message: "Invalid upload ID" });
+  await fs.promises.rm(path.join(ADMIN_CHUNK_DIR, id), { recursive: true, force: true }).catch(() => {});
+  return res.json({ success: true, message: "Upload cancelled" });
+});
 
 /* =========================================================
    ADMIN LOGIN ROUTE
@@ -2632,7 +2783,7 @@ router.get("/public/notes", async (req, res) => {
     console.log("📚 PUBLIC NOTES QUERY:", JSON.stringify(query, null, 2));
 
     const notes = await Note.collection
-      .find(query, { projection: { fileData: 0 } })
+      .find(query, { projection: { fileData: 0, filePath: 0 } })
       .sort({ createdAt: -1 })
       .toArray();
 
@@ -2679,6 +2830,18 @@ router.get(
           success: false,
           message: "Note not found"
         });
+      }
+
+      if (note.filePath) {
+        const resolvedPath = path.resolve(note.filePath);
+        const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR) + path.sep;
+        if (!resolvedPath.startsWith(allowedRoot) || !fs.existsSync(resolvedPath)) {
+          return res.status(404).json({ success: false, message: "Stored file not found" });
+        }
+        await Note.findByIdAndUpdate(id, { $inc: { downloadCount: 1 } });
+        res.setHeader("Content-Type", note.fileType || "application/octet-stream");
+        res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(note.fileName || "download")}`);
+        return res.sendFile(resolvedPath);
       }
 
       if (!note.fileData) {
@@ -3683,11 +3846,8 @@ router.delete(
         }
       }
 
-      // Remove the physical file for direct Crash/PYQs uploads.
-      if (
-        note.isDirectFile &&
-        note.filePath
-      ) {
+      // Remove any disk-backed Notes file (including regular Notes).
+      if (note.filePath) {
         try {
           const resolvedPath = path.resolve(note.filePath);
           const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
@@ -5549,7 +5709,7 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
     let storedMime = String(note.fileType || "").split(";")[0].trim().toLowerCase();
     let fileName = String(note.fileName || `sample-${selectedNumber}`);
 
-    if (note.isDirectFile && note.filePath) {
+    if (note.filePath) {
       const resolvedPath = path.resolve(note.filePath);
       const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
       if (!resolvedPath.startsWith(`${allowedRoot}${path.sep}`)) {

@@ -434,7 +434,7 @@ const getCourseOptions = (course) => {
   return COURSE_CONFIG[course] || { ...COURSE_CONFIG["B.Pharm"], showLanguage: false, showMPharmBranch: false };
 };
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB for every content category
 const MAX_DIRECT_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
 const MAX_INTERVIEW_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
 const INTERVIEW_CHUNK_SIZE = 10 * 1024 * 1024; // Must match backend chunk size
@@ -1839,17 +1839,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
     if (!file) return;
 
     const category = uploadForm.category;
-    const isDirectUpload =
-      category === "Exam Crash Course" ||
-      category === "PYQs";
-
-    const maxSize = isDirectUpload
-      ? MAX_DIRECT_FILE_SIZE
-      : MAX_FILE_SIZE;
+    const maxSize = MAX_FILE_SIZE;
 
     if (file.size > maxSize) {
-      const limitLabel = isDirectUpload ? "5GB" : "50MB";
-      alert(`File size exceeds ${limitLabel} limit.`);
+      alert("File size exceeds 5GB limit.");
       e.target.value = "";
       return;
     }
@@ -2109,51 +2102,77 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         return;
       }
 
-      const formData = new FormData();
+      const file = uploadForm.file;
+      const CHUNK_SIZE = 10 * 1024 * 1024;
+      const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+      const fields = {
+        course: branchName,
+        branch: branchName,
+        category: uploadForm.category,
+        isPremium: "false",
+        type: "note",
+        semester: uploadForm.semester,
+        subject: uploadForm.subject,
+        title: uploadForm.title.trim(),
+        description: uploadForm.description.trim()
+      };
 
-      formData.append("course", branchName);
-      formData.append("branch", branchName);
-      formData.append("category", uploadForm.category);
-      formData.append("isPremium", "false");
-      formData.append("type", "note");
-      formData.append("file", uploadForm.file);
-      formData.append("semester", uploadForm.semester);
-      formData.append("subject", uploadForm.subject);
-
-      if (branchName === "M.Pharm") {
-        formData.append("mpharmBranch", uploadForm.mpharmBranch || "");
-      }
-      if (branchName === "D.Pharm") {
-        formData.append("language", uploadForm.language || "");
-      }
-      if (COURSE_CONFIG[branchName]?.type === "year") {
-        formData.append("year", uploadForm.semester);
-      }
-
-      formData.append("title", uploadForm.title.trim());
-      formData.append("description", uploadForm.description.trim());
-
+      if (branchName === "M.Pharm") fields.mpharmBranch = uploadForm.mpharmBranch || "";
+      if (branchName === "D.Pharm") fields.language = uploadForm.language || "";
+      if (COURSE_CONFIG[branchName]?.type === "year") fields.year = uploadForm.semester;
       if (isNotes) {
-        formData.append("unit", String(unitNumber));
-        formData.append("units", JSON.stringify(uploadForm.units));
+        fields.unit = String(unitNumber);
+        fields.units = JSON.stringify(uploadForm.units);
       } else {
-        formData.append("isDirectFile", "true");
+        fields.isDirectFile = "true";
       }
 
-      const response = await axios.post(
-        `${API_URL}/upload`,
-        formData,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "multipart/form-data"
-          },
-          onUploadProgress: (progressEvent) => {
-            const progress = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-            setUploadProgress(progress);
+      const headers = { Authorization: `Bearer ${token}` };
+      const startResponse = await axios.post(`${API_URL}/uploads/chunks/start`, {
+        fileName: file.name,
+        fileType: file.type || "application/octet-stream",
+        fileSize: file.size,
+        totalChunks,
+        fields
+      }, { headers });
+
+      const uploadId = startResponse.data.uploadId;
+      if (!uploadId) throw new Error("Server did not return an upload ID");
+
+      try {
+        for (let index = 0; index < totalChunks; index += 1) {
+          const chunk = file.slice(index * CHUNK_SIZE, Math.min(file.size, (index + 1) * CHUNK_SIZE));
+          const chunkForm = new FormData();
+          chunkForm.append("chunk", chunk, `${file.name}.part-${index}`);
+
+          let uploaded = false;
+          let lastError = null;
+          for (let attempt = 1; attempt <= 3 && !uploaded; attempt += 1) {
+            try {
+              await axios.put(`${API_URL}/uploads/chunks/${uploadId}/${index}`, chunkForm, {
+                headers,
+                timeout: 0,
+                onUploadProgress: (event) => {
+                  const sentInChunk = Math.min(event.loaded || 0, chunk.size);
+                  const percent = Math.round(((index * CHUNK_SIZE + sentInChunk) / file.size) * 100);
+                  setUploadProgress(Math.min(99, percent));
+                }
+              });
+              uploaded = true;
+            } catch (uploadError) {
+              lastError = uploadError;
+              if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 700 * attempt));
+            }
           }
+          if (!uploaded) throw lastError || new Error(`Chunk ${index + 1} upload failed`);
+          setUploadProgress(Math.min(99, Math.round(((index + 1) / totalChunks) * 100)));
         }
-      );
+
+        const response = await axios.post(`${API_URL}/uploads/chunks/${uploadId}/complete`, {}, {
+          headers,
+          timeout: 0
+        });
+        setUploadProgress(100);
 
       if (response.data.success) {
         alert("✅ Upload successful!");
@@ -2178,6 +2197,10 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
         fetchAllData();
       } else {
         alert("❌ " + (response.data.message || "Upload failed"));
+      }
+      } catch (chunkError) {
+        await axios.delete(`${API_URL}/uploads/chunks/${uploadId}`, { headers }).catch(() => {});
+        throw chunkError;
       }
     } catch (error) {
       alert("❌ Upload failed: " + (error.response?.data?.message || error.message));
