@@ -267,6 +267,7 @@ const BPharm = () => {
   const [selectedSubject, setSelectedSubject] = useState(null);
 
   const [loading, setLoading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(null);
   const [hoveredCard, setHoveredCard] = useState(null);
   const [mousePositions, setMousePositions] = useState({});
 
@@ -996,6 +997,12 @@ const BPharm = () => {
       return;
     }
 
+    // Prevent multiple simultaneous downloads from this page.
+    if (action === "download" && downloadProgress?.active) {
+      toast.error("Ek download already chal raha hai.");
+      return;
+    }
+
     const previewWindow = action === "preview"
       ? window.open("about:blank", "_blank")
       : null;
@@ -1003,6 +1010,16 @@ const BPharm = () => {
     if (action === "preview" && !previewWindow) {
       toast.error("Please allow popups to preview the PDF");
       return;
+    }
+
+    if (action === "download") {
+      setDownloadProgress({
+        id: item._id,
+        active: true,
+        percent: 0,
+        loaded: 0,
+        total: 0,
+      });
     }
 
     try {
@@ -1015,14 +1032,32 @@ const BPharm = () => {
             Authorization: `Bearer ${token}`,
             Accept: "application/pdf, application/octet-stream, */*",
           },
-          timeout: 60000,
+          // No Axios timeout for large files (100 MB and above).
+          timeout: 0,
+          ...(action === "download" ? {
+            onDownloadProgress: (event) => {
+              const loaded = event.loaded || 0;
+              const total = event.total || 0;
+              const percent = total > 0
+                ? Math.min(100, Math.round((loaded / total) * 100))
+                : null;
+
+              setDownloadProgress({
+                id: item._id,
+                active: true,
+                percent,
+                loaded,
+                total,
+              });
+            },
+          } : {}),
         }
       );
 
       const contentType = response.headers?.["content-type"] || "application/pdf";
       const pdfBlob = response.data instanceof Blob
         ? new Blob([response.data], { type: contentType })
-        : new Blob([response.data], { type: "application/pdf" });
+        : new Blob([response.data], { type: contentType });
 
       if (contentType.includes("application/json")) {
         const errorText = await pdfBlob.text();
@@ -1035,24 +1070,50 @@ const BPharm = () => {
         throw new Error(message);
       }
 
+      if (!pdfBlob.size) {
+        throw new Error("Downloaded file empty hai. Dobara try karo.");
+      }
+
       const objectUrl = URL.createObjectURL(pdfBlob);
 
       if (action === "preview") {
         previewWindow.location.href = objectUrl;
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 120000);
       } else {
+        // The file has fully arrived in the browser; now start saving it.
+        setDownloadProgress({
+          id: item._id,
+          active: true,
+          percent: 100,
+          loaded: pdfBlob.size,
+          total: pdfBlob.size,
+        });
+
         const link = document.createElement("a");
         link.href = objectUrl;
         link.download = item.fileName || item.title || `PharmaVerse-${item._id}.pdf`;
         document.body.appendChild(link);
         link.click();
         link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-        toast.success("Download started!");
+
+        toast.success("Download started successfully!");
+
+        // Keep the completed 100% status visible, then clean up the Blob URL.
+        window.setTimeout(() => {
+          URL.revokeObjectURL(objectUrl);
+          setDownloadProgress((current) =>
+            current?.id === item._id ? null : current
+          );
+        }, 60000);
       }
     } catch (error) {
       if (previewWindow && !previewWindow.closed) previewWindow.close();
       console.error(`Protected PDF ${action} failed:`, error);
+
+      if (action === "download") {
+        setDownloadProgress(null);
+      }
+
       const status = error?.response?.status;
       if (status === 401 || status === 403) {
         toast.error(error?.response?.data?.message || "Is PDF ke liye payment/access required hai.");
@@ -1819,11 +1880,39 @@ const BPharm = () => {
                         </button>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleDownload(item); }}
-                          className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-3 py-2 rounded-lg font-['Inter'] font-semibold text-xs flex items-center justify-center gap-1.5 hover:shadow-lg hover:scale-105 transition-all"
+                          disabled={Boolean(downloadProgress?.active)}
+                          className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-3 py-2 rounded-lg font-['Inter'] font-semibold text-xs flex items-center justify-center gap-1.5 hover:shadow-lg hover:scale-105 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                         >
-                          <Download size={14} />Download
+                          <Download size={14} />
+                          Download
                         </button>
                       </div>
+                      {downloadProgress?.id === item._id && (
+                        <div
+                          className="absolute top-3 right-3 z-30"
+                          title={downloadProgress.total > 0
+                            ? `${(downloadProgress.loaded / (1024 * 1024)).toFixed(1)} MB / ${(downloadProgress.total / (1024 * 1024)).toFixed(1)} MB downloaded`
+                            : "Download in progress"}
+                          aria-label={downloadProgress.percent !== null
+                            ? `Download ${downloadProgress.percent}% complete`
+                            : "Download in progress"}
+                        >
+                          <div
+                            className="w-10 h-10 rounded-full flex items-center justify-center shadow-md"
+                            style={{
+                              background: downloadProgress.percent !== null
+                                ? `conic-gradient(#10b981 ${downloadProgress.percent * 3.6}deg, #e5e7eb 0deg)`
+                                : "conic-gradient(#10b981 35%, #e5e7eb 0deg)",
+                            }}
+                          >
+                            <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center">
+                              <span className="text-[9px] font-bold text-emerald-700">
+                                {downloadProgress.percent !== null ? `${downloadProgress.percent}%` : "↓"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className={`absolute bottom-0 left-0 right-0 h-1.5 bg-gradient-to-r ${colors.gradient} transform scale-x-0 group-hover:scale-x-100 transition-transform duration-500 rounded-b-2xl`}></div>
@@ -1975,7 +2064,7 @@ const BPharm = () => {
                             {content.map((item) => (
                               <div
                                 key={item._id}
-                                className="rounded-xl bg-white/80 border border-gray-200 p-3 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-0.5"
+                                className="relative rounded-xl bg-white/80 border border-gray-200 p-3 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-0.5"
                               >
                                 <div className="flex items-center gap-2 mb-2">
                                   <FileText size={16} className="text-blue-600 shrink-0 animate-pulse" />
@@ -1993,11 +2082,39 @@ const BPharm = () => {
                                   </button>
                                   <button
                                     onClick={(e) => { e.stopPropagation(); handleDownload(item); }}
-                                    className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg font-['Inter'] font-semibold text-[10px] sm:text-xs flex items-center justify-center gap-1 hover:shadow-lg transition-all duration-300"
+                                    disabled={Boolean(downloadProgress?.active)}
+                                    className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg font-['Inter'] font-semibold text-[10px] sm:text-xs flex items-center justify-center gap-1 hover:shadow-lg transition-all duration-300 disabled:opacity-60 disabled:cursor-not-allowed"
                                   >
-                                    <Download size={12} />Download
+                                    <Download size={12} />
+                                    Download
                                   </button>
                                 </div>
+                                {downloadProgress?.id === item._id && (
+                                  <div
+                                    className="absolute top-2 right-2 z-30"
+                                    title={downloadProgress.total > 0
+                                      ? `${(downloadProgress.loaded / (1024 * 1024)).toFixed(1)} MB / ${(downloadProgress.total / (1024 * 1024)).toFixed(1)} MB downloaded`
+                                      : "Download in progress"}
+                                    aria-label={downloadProgress.percent !== null
+                                      ? `Download ${downloadProgress.percent}% complete`
+                                      : "Download in progress"}
+                                  >
+                                    <div
+                                      className="w-9 h-9 rounded-full flex items-center justify-center shadow-sm"
+                                      style={{
+                                        background: downloadProgress.percent !== null
+                                          ? `conic-gradient(#10b981 ${downloadProgress.percent * 3.6}deg, #e5e7eb 0deg)`
+                                          : "conic-gradient(#10b981 35%, #e5e7eb 0deg)",
+                                      }}
+                                    >
+                                      <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center">
+                                        <span className="text-[8px] font-bold text-emerald-700">
+                                          {downloadProgress.percent !== null ? `${downloadProgress.percent}%` : "↓"}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             ))}
                           </div>
