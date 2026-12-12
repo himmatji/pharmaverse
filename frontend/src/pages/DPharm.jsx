@@ -2601,6 +2601,7 @@ const DPharm = () => {
       </div>
     </div>
   );
+  
 };
 
 export default DPharm;

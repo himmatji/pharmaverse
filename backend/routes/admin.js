@@ -3018,7 +3018,7 @@ router.get(
 
       if (category !== undefined && category !== "") {
         query.category = {
-          $regex: `^${String(category).replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}$`,
+          $regex: `^${String(category).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
           $options: "i"
         };
       }
@@ -3094,7 +3094,7 @@ router.get(
 
       if (subject !== undefined && subject !== "") {
         query.subject = {
-          $regex: `^${String(subject).replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}$`,
+          $regex: `^${String(subject).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
           $options: "i"
         };
       }
@@ -3103,7 +3103,7 @@ router.get(
       // Never use course OR branch here: that can mix M.Pharm branches.
       if (course && String(course).trim() !== "") {
         const escapedCourse = String(course).replace(
-          /[.*+?^${}()|[\\]\\]/g,
+          /[.*+?^${}()|[\]\\]/g,
           "\\$&"
         );
 
@@ -3115,7 +3115,7 @@ router.get(
 
       if (branch && String(branch).trim() !== "") {
         const escapedBranch = String(branch).replace(
-          /[.*+?^${}()|[\\]\\]/g,
+          /[.*+?^${}()|[\]\\]/g,
           "\\$&"
         );
 
@@ -5890,6 +5890,183 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
   } catch (error) {
     console.error("Semester/year sample preview error:", error);
     return res.status(500).json({ success: false, message: "Unable to generate sample preview" });
+  }
+});
+
+/* =========================================================
+   PUBLIC M.PHARM SEMESTER SAMPLE PREVIEW
+   Uses the selected specialization only; does not grant paid access.
+   First two original PDF pages remain visible and later pages are locked.
+========================================================= */
+router.get("/public/mpharm-semester-sample/:semester", async (req, res) => {
+  try {
+    const semester = Number(req.params.semester);
+    const category = String(req.query.category || "").trim();
+    const specialization = String(req.query.specialization || req.query.mpharmBranch || "").trim();
+    const subject = String(req.query.subject || "").trim();
+
+    if (!Number.isInteger(semester) || semester < 1 || semester > 4 ||
+        !["Notes", "Exam Crash Course", "PYQs"].includes(category) || !specialization) {
+      return res.status(400).json({ success: false, message: "Invalid M.Pharm sample request" });
+    }
+
+    const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exactRegex = (value) => ({ $regex: `^${escapeRegex(value)}$`, $options: "i" });
+    const filter = {
+      course: exactRegex("M.Pharm"),
+      category: exactRegex(category),
+      semester,
+      $or: [
+        { mpharmBranch: exactRegex(specialization) },
+        { $and: [
+          { $or: [{ mpharmBranch: "" }, { mpharmBranch: { $exists: false } }, { mpharmBranch: null }] },
+          { branch: exactRegex(specialization) }
+        ] }
+      ]
+    };
+
+    if (category === "Notes") {
+      if (!subject) return res.status(400).json({ success: false, message: "Subject is required for M.Pharm Notes sample" });
+      filter.subject = exactRegex(subject);
+      filter.unit = 1;
+      filter.isDirectFile = { $ne: true };
+    } else {
+      filter.isDirectFile = true;
+    }
+
+    const material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
+    if (!material) return res.status(404).json({ success: false, message: "M.Pharm sample file not found for this specialization/semester" });
+
+    let sourceBuffer;
+    if (material.filePath) {
+      const diskPath = path.resolve(material.filePath);
+      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
+      if (!diskPath.startsWith(`${allowedRoot}${path.sep}`) || !fs.existsSync(diskPath)) {
+        return res.status(404).json({ success: false, message: "M.Pharm sample file is missing on server" });
+      }
+      sourceBuffer = await fs.promises.readFile(diskPath);
+    } else if (material.fileData) {
+      const raw = Buffer.isBuffer(material.fileData) ? material.fileData.toString("utf8") : String(material.fileData);
+      const match = raw.trim().match(/^data:([^;,]+)(?:;[^,]*)?;base64,([\s\S]*)$/i);
+      const encoded = match ? match[2] : raw.trim();
+      sourceBuffer = Buffer.from(encoded.replace(/[\r\n\t ]/g, ""), "base64");
+    }
+
+    if (!sourceBuffer?.length) return res.status(404).json({ success: false, message: "M.Pharm sample file data is empty" });
+    const signatureOffset = sourceBuffer.indexOf(Buffer.from("%PDF-"), 0, "ascii");
+    if (signatureOffset < 0 || signatureOffset > 1024) {
+      return res.status(415).json({ success: false, message: "M.Pharm sample preview currently requires a valid PDF. Use the protected file preview for other formats." });
+    }
+    if (signatureOffset) sourceBuffer = sourceBuffer.subarray(signatureOffset);
+
+    const sourcePdf = await PDFDocument.load(sourceBuffer);
+    const sourcePages = sourcePdf.getPages();
+    if (!sourcePages.length) return res.status(400).json({ success: false, message: "M.Pharm PDF has no pages" });
+
+    const outputPdf = await PDFDocument.create();
+    const visibleCount = Math.min(2, sourcePages.length);
+    const copied = await outputPdf.copyPages(sourcePdf, sourcePages.slice(0, visibleCount));
+    copied.forEach((page) => outputPdf.addPage(page));
+    const regular = await outputPdf.embedFont(StandardFonts.Helvetica);
+    const bold = await outputPdf.embedFont(StandardFonts.HelveticaBold);
+    for (let i = visibleCount; i < sourcePages.length; i += 1) {
+      const { width, height } = sourcePages[i].getSize();
+      const page = outputPdf.addPage([width, height]);
+      page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(0.94, 0.95, 0.98) });
+      const heading = "CONTENT LOCKED";
+      const subheading = "Unlock this semester to view the full PDF";
+      page.drawText(heading, { x: Math.max(24, (width - bold.widthOfTextAtSize(heading, 22)) / 2), y: height / 2 + 12, size: 22, font: bold, color: rgb(0.30, 0.34, 0.44) });
+      page.drawText(subheading, { x: Math.max(24, (width - regular.widthOfTextAtSize(subheading, 11)) / 2), y: height / 2 - 14, size: 11, font: regular, color: rgb(0.43, 0.46, 0.54) });
+    }
+
+    const output = Buffer.from(await outputPdf.save());
+    const safeName = String(material.fileName || `MPharm-${semester}-Sample.pdf`).replace(/[\r\n"]/g, "_");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Length", output.length);
+    res.setHeader("Content-Disposition", `inline; filename="${safeName.endsWith(".pdf") ? safeName : `${safeName}.pdf`}"`);
+    res.setHeader("X-Preview-File-Name", encodeURIComponent(safeName));
+    res.setHeader("Access-Control-Expose-Headers", "X-Preview-File-Name");
+    res.setHeader("Cache-Control", "no-store");
+    return res.end(output);
+  } catch (error) {
+    console.error("M.Pharm semester sample preview error:", error);
+    return res.status(500).json({ success: false, message: "Failed to create M.Pharm sample preview" });
+  }
+});
+
+/* =========================================================
+   PUBLIC PhD SEMESTER SAMPLE PREVIEW
+   Public sample only; full preview/download remain protected.
+========================================================= */
+router.get("/public/phd-semester-sample/:semester", async (req, res) => {
+  try {
+    const semester = Number(req.params.semester);
+    const category = String(req.query.category || "").trim();
+    const subject = String(req.query.subject || "").trim();
+    if (!Number.isInteger(semester) || semester < 1 || semester > 6 ||
+        !["Notes", "Exam Crash Course", "PYQs"].includes(category)) {
+      return res.status(400).json({ success: false, message: "Invalid PhD sample request" });
+    }
+    const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exactRegex = (value) => ({ $regex: `^${escapeRegex(value)}$`, $options: "i" });
+    const filter = { course: exactRegex("PhD"), category: exactRegex(category), semester };
+    if (category === "Notes") {
+      if (!subject) return res.status(400).json({ success: false, message: "Subject is required for PhD Notes sample" });
+      filter.subject = exactRegex(subject);
+      filter.unit = 1;
+      filter.isDirectFile = { $ne: true };
+    } else {
+      filter.isDirectFile = true;
+    }
+    const material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
+    if (!material) return res.status(404).json({ success: false, message: "PhD sample file not found for this semester/category" });
+    let sourceBuffer;
+    if (material.filePath) {
+      const diskPath = path.resolve(material.filePath);
+      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
+      if (!diskPath.startsWith(`${allowedRoot}${path.sep}`) || !fs.existsSync(diskPath)) {
+        return res.status(404).json({ success: false, message: "PhD sample file is missing on server" });
+      }
+      sourceBuffer = await fs.promises.readFile(diskPath);
+    } else if (material.fileData) {
+      const raw = Buffer.isBuffer(material.fileData) ? material.fileData.toString("utf8") : String(material.fileData);
+      const match = raw.trim().match(/^data:([^;,]+)(?:;[^,]*)?;base64,([\s\S]*)$/i);
+      sourceBuffer = Buffer.from((match ? match[2] : raw).replace(/[\r\n\t ]/g, ""), "base64");
+    }
+    if (!sourceBuffer?.length) return res.status(404).json({ success: false, message: "PhD sample file data is empty" });
+    const signatureOffset = sourceBuffer.indexOf(Buffer.from("%PDF-"), 0, "ascii");
+    if (signatureOffset < 0 || signatureOffset > 1024) return res.status(415).json({ success: false, message: "PhD sample preview currently requires a valid PDF" });
+    if (signatureOffset) sourceBuffer = sourceBuffer.subarray(signatureOffset);
+    const sourcePdf = await PDFDocument.load(sourceBuffer);
+    const sourcePages = sourcePdf.getPages();
+    if (!sourcePages.length) return res.status(400).json({ success: false, message: "PhD PDF has no pages" });
+    const outputPdf = await PDFDocument.create();
+    const visibleCount = Math.min(2, sourcePages.length);
+    const copied = await outputPdf.copyPages(sourcePdf, sourcePages.slice(0, visibleCount));
+    copied.forEach((page) => outputPdf.addPage(page));
+    const regular = await outputPdf.embedFont(StandardFonts.Helvetica);
+    const bold = await outputPdf.embedFont(StandardFonts.HelveticaBold);
+    for (let i = visibleCount; i < sourcePages.length; i += 1) {
+      const { width, height } = sourcePages[i].getSize();
+      const page = outputPdf.addPage([width, height]);
+      page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(0.94, 0.95, 0.98) });
+      const heading = "CONTENT LOCKED";
+      const subheading = "Unlock this semester to view the full PDF";
+      page.drawText(heading, { x: Math.max(24, (width - bold.widthOfTextAtSize(heading, 22)) / 2), y: height / 2 + 12, size: 22, font: bold, color: rgb(0.30, 0.34, 0.44) });
+      page.drawText(subheading, { x: Math.max(24, (width - regular.widthOfTextAtSize(subheading, 11)) / 2), y: height / 2 - 14, size: 11, font: regular, color: rgb(0.43, 0.46, 0.54) });
+    }
+    const output = Buffer.from(await outputPdf.save());
+    const safeName = String(material.fileName || `PhD-${semester}-Sample.pdf`).replace(/[\r\n"]/g, "_");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Length", output.length);
+    res.setHeader("Content-Disposition", `inline; filename="${safeName.endsWith(".pdf") ? safeName : `${safeName}.pdf`}"`);
+    res.setHeader("X-Preview-File-Name", encodeURIComponent(safeName));
+    res.setHeader("Access-Control-Expose-Headers", "X-Preview-File-Name");
+    res.setHeader("Cache-Control", "no-store");
+    return res.end(output);
+  } catch (error) {
+    console.error("PhD semester sample preview error:", error);
+    return res.status(500).json({ success: false, message: "Failed to create PhD sample preview" });
   }
 });
 
