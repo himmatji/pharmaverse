@@ -510,44 +510,6 @@ const uploadFileChunksParallel = async ({
 };
 
 
-// Reusable circular upload progress indicator (used in branch uploads + Interview Material).
-const CircularUploadProgress = ({ progress = 0, title = "Uploading file", subtitle = "Please wait while your file is being uploaded." }) => {
-  const safeProgress = Math.max(0, Math.min(100, Number(progress) || 0));
-  return (
-    <div className="mb-6 rounded-2xl border border-sky-100 bg-gradient-to-r from-sky-50 via-white to-indigo-50 p-4 sm:p-5">
-      <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5">
-        <div
-          className="relative h-24 w-24 shrink-0 rounded-full grid place-items-center"
-          style={{ background: `conic-gradient(#2563eb ${safeProgress * 3.6}deg, #dbeafe 0deg)` }}
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={safeProgress}
-          aria-label={`${safeProgress}% uploaded`}
-        >
-          <div className="h-[76px] w-[76px] rounded-full bg-white flex flex-col items-center justify-center shadow-inner">
-            <span className="text-2xl font-extrabold text-blue-700 tabular-nums">{safeProgress}%</span>
-            <span className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Uploaded</span>
-          </div>
-        </div>
-        <div className="text-center sm:text-left min-w-0 flex-1">
-          <p className="font-bold text-gray-800">{title}</p>
-          <p className="text-sm text-gray-500 mt-1">{subtitle}</p>
-          <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-blue-100">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-indigo-600 transition-all duration-200"
-              style={{ width: `${safeProgress}%` }}
-            />
-          </div>
-          <p className="text-xs font-semibold text-blue-700 mt-2">
-            {safeProgress >= 100 ? "Upload complete" : "Please keep this page open until upload completes."}
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 // ===================================================================
 // ================== INTERVIEW MATERIAL COMPONENT ===================
 // ===================================================================
@@ -770,14 +732,6 @@ const InterviewMaterial = () => {
             </div>
           </div>
 
-          {uploading && (
-            <CircularUploadProgress
-              progress={progress}
-              title="Uploading Interview Material"
-              subtitle="Your interview file is uploading in secure chunks."
-            />
-          )}
-
           <button
             type="submit"
             disabled={uploading}
@@ -786,7 +740,7 @@ const InterviewMaterial = () => {
             {uploading ? (
               <>
                 <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                Uploading file...
+                Uploading file... {progress}%
               </>
             ) : (
               <>
@@ -2415,14 +2369,6 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
           </div>
 
           <div className="p-6 sm:p-8">
-            {uploading && (
-              <CircularUploadProgress
-                progress={uploadProgress}
-                title={`Uploading ${branchName} content`}
-                subtitle="Your file is uploading in secure chunks. Progress updates automatically."
-              />
-            )}
-
             <form onSubmit={handleUploadSubmit} className="space-y-5">
               <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-gradient-to-r from-sky-50 to-blue-50 border border-sky-100">
                 <div className="flex items-center gap-3 min-w-0">
@@ -2703,7 +2649,7 @@ const AdminDashboard = ({ initialTab = "dashboard", onLogout }) => {
                 {uploading ? (
                   <>
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                    Uploading file...
+                    Uploading file... {uploadProgress}%
                   </>
                 ) : (
                   <>
