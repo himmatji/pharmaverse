@@ -5541,6 +5541,9 @@ const sendStoredFile = async (
         const mimeType = item.fileType || "application/octet-stream";
         res.setHeader("Content-Type", mimeType);
         res.setHeader("Accept-Ranges", "bytes");
+        // PDF.js runs in the browser and must be able to inspect range headers
+        // on this cross-origin API response before issuing partial requests.
+        res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Range, Content-Length, Content-Disposition");
         res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(safeFileName)}`);
         res.setHeader("Cache-Control", "private, no-store");
 
@@ -7313,7 +7316,6 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
 /* =========================================================
    FINAL EXPORT
 ========================================================= */
-
 
 
 

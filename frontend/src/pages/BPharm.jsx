@@ -143,7 +143,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 // Renders PDF pages inside the page instead of relying on the device's
 // built-in PDF handler (which is inconsistent on mobile browsers).
-const PdfCanvasPreview = ({ url }) => {
+const PdfCanvasPreview = ({ url, httpHeaders = {} }) => {
   const containerRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -162,16 +162,16 @@ const PdfCanvasPreview = ({ url }) => {
       setError("");
 
       try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`PDF request failed (${response.status})`);
-
-        const buffer = await response.arrayBuffer();
-        const signature = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(5, buffer.byteLength)));
-        if (signature !== "%PDF-") {
-          throw new Error("Server ne valid PDF data nahi bheja. Original PDF dobara upload karein.");
-        }
-
-        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        // Give PDF.js the protected URL directly. It requests byte ranges
+        // instead of downloading the complete 100MB+ file into one Blob.
+        loadingTask = pdfjsLib.getDocument({
+          url,
+          httpHeaders,
+          rangeChunkSize: 1024 * 1024,
+          disableAutoFetch: true,
+          disableStream: true,
+          withCredentials: true,
+        });
         pdfDocument = await loadingTask.promise;
         if (cancelled) return;
 
@@ -285,6 +285,7 @@ const BPharm = () => {
   // Separate semester-card sample preview (does not reuse the existing PDF Preview flow).
   const [semesterSamplePreview, setSemesterSamplePreview] = useState(null);
   const [semesterSampleLoading, setSemesterSampleLoading] = useState(false);
+  const [protectedPdfPreview, setProtectedPdfPreview] = useState(null);
 
   const [directFiles, setDirectFiles] = useState([]);
   const [isDirectLoading, setIsDirectLoading] = useState(false);
@@ -997,131 +998,83 @@ const BPharm = () => {
       return;
     }
 
-    // Prevent multiple simultaneous downloads from this page.
-    if (action === "download" && downloadProgress?.active) {
+    if (action === "preview") {
+      // Do not open about:blank or fetch a full Blob. PDF.js will request
+      // the protected PDF in byte ranges using the student's auth token.
+      setProtectedPdfPreview({
+        id: item._id,
+        title: item.fileName || item.title || `PharmaVerse-${item._id}.pdf`,
+        url: `${API_BASE}/api/admin/public/preview/note/${item._id}`,
+        httpHeaders: { Authorization: `Bearer ${token}` },
+      });
+      return;
+    }
+
+    if (downloadProgress?.active) {
       toast.error("Ek download already chal raha hai.");
       return;
     }
 
-    const previewWindow = action === "preview"
-      ? window.open("about:blank", "_blank")
-      : null;
-
-    if (action === "preview" && !previewWindow) {
-      toast.error("Please allow popups to preview the PDF");
-      return;
-    }
-
-    if (action === "download") {
-      setDownloadProgress({
-        id: item._id,
-        active: true,
-        percent: 0,
-        loaded: 0,
-        total: 0,
-      });
-    }
+    setDownloadProgress({ id: item._id, active: true, percent: 0, loaded: 0, total: 0 });
 
     try {
-      const endpoint = action === "preview" ? "preview" : "download";
       const response = await axios.get(
-        `${API_BASE}/api/admin/public/${endpoint}/note/${item._id}`,
+        `${API_BASE}/api/admin/public/download/note/${item._id}`,
         {
           responseType: "blob",
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: "application/pdf, application/octet-stream, */*",
           },
-          // No Axios timeout for large files (100 MB and above).
           timeout: 0,
-          ...(action === "download" ? {
-            onDownloadProgress: (event) => {
-              const loaded = event.loaded || 0;
-              const total = event.total || 0;
-              const percent = total > 0
-                ? Math.min(100, Math.round((loaded / total) * 100))
-                : null;
-
-              setDownloadProgress({
-                id: item._id,
-                active: true,
-                percent,
-                loaded,
-                total,
-              });
-            },
-          } : {}),
+          onDownloadProgress: (event) => {
+            const loaded = event.loaded || 0;
+            const total = event.total || 0;
+            const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null;
+            setDownloadProgress({ id: item._id, active: true, percent, loaded, total });
+          },
         }
       );
 
-      const contentType = response.headers?.["content-type"] || "application/pdf";
-      const pdfBlob = response.data instanceof Blob
-        ? new Blob([response.data], { type: contentType })
+      const contentType = response.headers?.["content-type"] || "application/octet-stream";
+      const fileBlob = response.data instanceof Blob
+        ? response.data
         : new Blob([response.data], { type: contentType });
 
       if (contentType.includes("application/json")) {
-        const errorText = await pdfBlob.text();
-        let message = "PDF access denied.";
-        try {
-          message = JSON.parse(errorText)?.message || message;
-        } catch {
-          // Keep the fallback message.
-        }
+        const errorText = await fileBlob.text();
+        let message = "File access denied.";
+        try { message = JSON.parse(errorText)?.message || message; } catch { /* keep fallback */ }
         throw new Error(message);
       }
+      if (!fileBlob.size) throw new Error("Downloaded file empty hai. Dobara try karo.");
 
-      if (!pdfBlob.size) {
-        throw new Error("Downloaded file empty hai. Dobara try karo.");
-      }
-
-      const objectUrl = URL.createObjectURL(pdfBlob);
-
-      if (action === "preview") {
-        previewWindow.location.href = objectUrl;
-        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 120000);
-      } else {
-        // The file has fully arrived in the browser; now start saving it.
-        setDownloadProgress({
-          id: item._id,
-          active: true,
-          percent: 100,
-          loaded: pdfBlob.size,
-          total: pdfBlob.size,
-        });
-
-        const link = document.createElement("a");
-        link.href = objectUrl;
-        link.download = item.fileName || item.title || `PharmaVerse-${item._id}.pdf`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-
-        toast.success("Download started successfully!");
-
-        // Keep the completed 100% status visible, then clean up the Blob URL.
-        window.setTimeout(() => {
-          URL.revokeObjectURL(objectUrl);
-          setDownloadProgress((current) =>
-            current?.id === item._id ? null : current
-          );
-        }, 60000);
-      }
+      setDownloadProgress({ id: item._id, active: true, percent: 100, loaded: fileBlob.size, total: fileBlob.size });
+      const objectUrl = URL.createObjectURL(fileBlob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = item.fileName || item.title || `PharmaVerse-${item._id}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast.success("Download started successfully!");
+      window.setTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+        setDownloadProgress((current) => current?.id === item._id ? null : current);
+      }, 60000);
     } catch (error) {
-      if (previewWindow && !previewWindow.closed) previewWindow.close();
-      console.error(`Protected PDF ${action} failed:`, error);
-
-      if (action === "download") {
-        setDownloadProgress(null);
-      }
-
+      console.error(`Protected file ${action} failed:`, error);
+      setDownloadProgress(null);
       const status = error?.response?.status;
       if (status === 401 || status === 403) {
-        toast.error(error?.response?.data?.message || "Is PDF ke liye payment/access required hai.");
+        toast.error(error?.response?.data?.message || "Is file ke liye payment/access required hai.");
       } else {
-        toast.error(error?.message || error?.response?.data?.message || "PDF open nahi ho paayi.");
+        toast.error(error?.message || error?.response?.data?.message || "File download nahi ho paayi.");
       }
     }
   };
+
+  const closeProtectedPdfPreview = () => setProtectedPdfPreview(null);
 
   // Semester-card sample preview supports PDFs and other uploaded file types.
   // Existing protected preview/download and payment flows remain unchanged.
@@ -2349,6 +2302,25 @@ const BPharm = () => {
           </div>
         )}
       </div>
+
+      {protectedPdfPreview && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/80 p-2 sm:p-5" onClick={closeProtectedPdfPreview}>
+          <div className="flex h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-gray-800 sm:text-base">PDF Preview</h3>
+                <p className="truncate text-xs text-gray-500">{protectedPdfPreview.title} • Secure range loading</p>
+              </div>
+              <button type="button" onClick={closeProtectedPdfPreview} className="rounded-lg bg-gray-100 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-200">Close</button>
+            </div>
+            <PdfCanvasPreview
+              key={protectedPdfPreview.id}
+              url={protectedPdfPreview.url}
+              httpHeaders={protectedPdfPreview.httpHeaders}
+            />
+          </div>
+        </div>
+      )}
 
       {semesterSamplePreview && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-2 sm:p-5" onClick={closeSemesterSamplePreview}>
