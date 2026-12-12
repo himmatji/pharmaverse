@@ -138,7 +138,7 @@ const DPHARM_SUBJECTS = {
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 // High-resolution in-page PDF renderer for desktop and mobile browsers.
-const PdfCanvasPreview = ({ url }) => {
+const PdfCanvasPreview = ({ url, httpHeaders = {} }) => {
   const containerRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -155,14 +155,16 @@ const PdfCanvasPreview = ({ url }) => {
       container.replaceChildren();
       setLoading(true);
       setError("");
-      try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`PDF request failed (${response.status})`);
-        const buffer = await response.arrayBuffer();
-        const signature = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(5, buffer.byteLength)));
-        if (signature !== "%PDF-") throw new Error("Valid PDF data nahi mila. Original PDF dobara upload karein.");
 
-        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+      try {
+        loadingTask = pdfjsLib.getDocument({
+          url,
+          httpHeaders,
+          rangeChunkSize: 1024 * 1024,
+          disableAutoFetch: true,
+          disableStream: true,
+          withCredentials: false,
+        });
         pdfDocument = await loadingTask.promise;
         if (cancelled) return;
 
@@ -185,6 +187,7 @@ const PdfCanvasPreview = ({ url }) => {
 
           const canvas = document.createElement("canvas");
           const context = canvas.getContext("2d", { alpha: false });
+          if (!context) throw new Error("PDF canvas render nahi ho paaya.");
           canvas.width = Math.floor(viewport.width * pixelRatio);
           canvas.height = Math.floor(viewport.height * pixelRatio);
           canvas.style.width = `${Math.floor(viewport.width)}px`;
@@ -204,6 +207,7 @@ const PdfCanvasPreview = ({ url }) => {
           renderTasks.push(task);
           await task.promise;
         }
+
         if (!cancelled) setLoading(false);
       } catch (err) {
         if (!cancelled) {
@@ -215,9 +219,12 @@ const PdfCanvasPreview = ({ url }) => {
     };
 
     renderPdf();
+
     return () => {
       cancelled = true;
-      renderTasks.forEach((task) => { try { task.cancel(); } catch { /* ignore */ } });
+      renderTasks.forEach((task) => {
+        try { task.cancel(); } catch { /* ignore */ }
+      });
       try { loadingTask?.destroy(); } catch { /* ignore */ }
       try { pdfDocument?.destroy(); } catch { /* ignore */ }
       if (container) container.replaceChildren();
@@ -226,8 +233,16 @@ const PdfCanvasPreview = ({ url }) => {
 
   return (
     <div className="relative min-h-0 flex-1 overflow-y-auto bg-slate-200 p-2 sm:p-4">
-      {loading && <div className="sticky top-2 z-10 mx-auto mb-3 w-fit rounded-xl bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow">Loading PDF preview...</div>}
-      {error && <div className="mx-auto mt-6 max-w-xl rounded-xl bg-white p-5 text-center text-sm font-medium text-red-600">{error}</div>}
+      {loading && (
+        <div className="sticky top-2 z-10 mx-auto mb-3 w-fit rounded-xl bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow">
+          Loading PDF preview...
+        </div>
+      )}
+      {error && (
+        <div className="mx-auto mt-6 max-w-xl rounded-xl bg-white p-5 text-center text-sm font-medium text-red-600">
+          {error}
+        </div>
+      )}
       <div ref={containerRef} className="mx-auto w-full max-w-4xl" />
     </div>
   );
@@ -1314,18 +1329,14 @@ const DPharm = () => {
     }
   };
 
-  const closeProtectedPdfPreview = () => {
-    setProtectedPdfPreview((current) => {
-      if (current?.url) URL.revokeObjectURL(current.url);
-      return null;
-    });
-  };
+  const closeProtectedPdfPreview = () => setProtectedPdfPreview(null);
 
   const handleView = async (item) => {
     if (!item?._id || !/^[a-fA-F0-9]{24}$/.test(String(item._id))) {
       toast.error("Invalid document ID");
       return;
     }
+
     const token = getToken();
     if (!token) {
       toast.error("Please login first.");
@@ -1339,23 +1350,12 @@ const DPharm = () => {
         toast.error("Pehle Select Year par payment complete karo.");
         return;
       }
-      const response = await axios.get(
-        `${API_BASE}/api/admin/public/preview/note/${item._id}`,
-        {
-          headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf" },
-          responseType: "blob",
-          timeout: 60000,
-        }
-      );
-      const rawBlob = response.data instanceof Blob ? response.data : new Blob([response.data]);
-      const signatureBuffer = await rawBlob.slice(0, 5).arrayBuffer();
-      const signature = new TextDecoder().decode(signatureBuffer);
-      if (signature !== "%PDF-") throw new Error("Server se valid PDF data nahi mila.");
-      const pdfBlob = new Blob([rawBlob], { type: "application/pdf" });
-      const url = URL.createObjectURL(pdfBlob);
-      setProtectedPdfPreview((current) => {
-        if (current?.url) URL.revokeObjectURL(current.url);
-        return { url, title: item.title || item.fileName || "D.Pharm PDF" };
+
+      setProtectedPdfPreview({
+        id: item._id,
+        title: item.title || item.fileName || "D.Pharm PDF",
+        url: `${API_BASE}/api/admin/public/preview/note/${item._id}`,
+        httpHeaders: { Authorization: `Bearer ${token}` },
       });
     } catch (error) {
       console.error("D.Pharm preview error:", error);
@@ -2401,7 +2401,7 @@ const DPharm = () => {
               <h3 className="min-w-0 truncate text-sm font-bold text-gray-900 sm:text-base">{protectedPdfPreview.title}</h3>
               <button type="button" onClick={closeProtectedPdfPreview} className="shrink-0 rounded-lg bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-700">Close</button>
             </div>
-            <PdfCanvasPreview url={protectedPdfPreview.url} />
+            <PdfCanvasPreview url={protectedPdfPreview.url} httpHeaders={protectedPdfPreview.httpHeaders} />
           </div>
         </div>
       )}

@@ -144,7 +144,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 // Renders PDF pages inside the page instead of relying on the device's
 // built-in PDF handler (which is inconsistent on mobile browsers).
-const PdfCanvasPreview = ({ url }) => {
+const PdfCanvasPreview = ({ url, httpHeaders }) => {
   const containerRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -163,22 +163,19 @@ const PdfCanvasPreview = ({ url }) => {
       setError("");
 
       try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`PDF request failed (${response.status})`);
-
-        const buffer = await response.arrayBuffer();
-        const signature = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(5, buffer.byteLength)));
-        if (signature !== "%PDF-") {
-          throw new Error("Server ne valid PDF data nahi bheja. Original PDF dobara upload karein.");
-        }
-
-        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        loadingTask = pdfjsLib.getDocument({
+          url,
+          httpHeaders: httpHeaders || undefined,
+          rangeChunkSize: 1024 * 1024,
+          disableAutoFetch: true,
+          disableStream: true,
+          withCredentials: false,
+        });
         pdfDocument = await loadingTask.promise;
         if (cancelled) return;
 
         for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber += 1) {
           if (cancelled) return;
-
           const page = await pdfDocument.getPage(pageNumber);
           const baseViewport = page.getViewport({ scale: 1 });
           const availableWidth = Math.max(280, (container.clientWidth || window.innerWidth) - 20);
@@ -199,11 +196,9 @@ const PdfCanvasPreview = ({ url }) => {
           canvas.width = Math.floor(viewport.width * pixelRatio);
           canvas.height = Math.floor(viewport.height * pixelRatio);
           canvas.style.width = `${Math.floor(viewport.width)}px`;
-          canvas.style.height = `${Math.floor(viewport.height)}px`;
-          canvas.style.maxWidth = "100%";
           canvas.style.height = "auto";
+          canvas.style.maxWidth = "100%";
           canvas.style.display = "block";
-          canvas.style.objectFit = "contain";
           canvas.style.background = "#ffffff";
           canvas.style.boxShadow = "0 2px 12px rgba(0,0,0,.12)";
           pageWrapper.appendChild(canvas);
@@ -221,7 +216,7 @@ const PdfCanvasPreview = ({ url }) => {
         if (!cancelled) setLoading(false);
       } catch (renderError) {
         if (!cancelled) {
-          console.error("PDF canvas preview error:", renderError);
+          console.error("M.Pharm PDF preview error:", renderError);
           setError(renderError?.message || "PDF preview load nahi ho paayi.");
           setLoading(false);
         }
@@ -239,7 +234,7 @@ const PdfCanvasPreview = ({ url }) => {
       try { pdfDocument?.destroy(); } catch { /* ignore cleanup errors */ }
       if (container) container.replaceChildren();
     };
-  }, [url]);
+  }, [url, httpHeaders?.Authorization]);
 
   return (
     <div className="relative min-h-0 flex-1 overflow-y-auto bg-slate-200 p-2 sm:p-4">
@@ -257,7 +252,6 @@ const PdfCanvasPreview = ({ url }) => {
     </div>
   );
 };
-
 
 const MPharm = () => {
   const location = useLocation();
@@ -1230,21 +1224,44 @@ const MPharm = () => {
 
     try {
       if (mode === "view") setPreviewLoading(true);
-      const url = `${API_BASE}/api/admin/public/${mode === "view" ? "preview" : "download"}/note/${item._id}`;
+      const endpoint = mode === "view" ? "preview" : "download";
+      const url = `${API_BASE}/api/admin/public/${endpoint}/note/${item._id}`;
+      const fileName = item.fileName || item.title || "MPharm-document";
+      const extension = String(fileName).split(".").pop().toLowerCase();
+      const mimeHint = String(item.mimeType || item.mimetype || item.contentType || "").toLowerCase();
+      const isPdf = extension === "pdf" || mimeHint.includes("pdf");
+
+      // PDF preview is streamed by PDF.js with authenticated byte-range requests.
+      // Other formats retain the existing Blob-based preview flow.
+      if (mode === "view" && isPdf) {
+        setPreviewFile((current) => {
+          if (current?.url?.startsWith("blob:")) URL.revokeObjectURL(current.url);
+          return {
+            url,
+            type: "pdf",
+            name: fileName,
+            httpHeaders: { Authorization: `Bearer ${token}` },
+          };
+        });
+        return;
+      }
+
       const response = await axios.get(url, {
         headers: { Authorization: `Bearer ${token}` },
         responseType: "blob",
       });
-      const fileName = item.fileName || item.title || "MPharm-document";
+
       if (mode === "view") {
         const blob = response.data;
-        const mime = String(blob.type || response.headers?.["content-type"] || "").toLowerCase();
-        const extension = String(fileName).split(".").pop().toLowerCase();
+        const mime = String(blob.type || response.headers?.["content-type"] || mimeHint).toLowerCase();
         const type = mime.includes("pdf") || extension === "pdf" ? "pdf"
           : mime.includes("wordprocessingml") || extension === "docx" ? "docx"
           : mime.startsWith("image/") ? "image" : "unsupported";
         const blobUrl = URL.createObjectURL(blob);
-        setPreviewFile({ url: blobUrl, type, name: fileName });
+        setPreviewFile((current) => {
+          if (current?.url?.startsWith("blob:")) URL.revokeObjectURL(current.url);
+          return { url: blobUrl, type, name: fileName };
+        });
       } else {
         const blobUrl = URL.createObjectURL(response.data);
         const link = document.createElement("a");
@@ -1327,7 +1344,7 @@ const MPharm = () => {
   }, [previewFile]);
 
   useEffect(() => () => {
-    if (previewFile?.url) URL.revokeObjectURL(previewFile.url);
+    if (previewFile?.url?.startsWith("blob:")) URL.revokeObjectURL(previewFile.url);
   }, [previewFile]);
 
   const handleView = (item) => fetchProtectedFile(item, "view");
@@ -2481,7 +2498,7 @@ const MPharm = () => {
             </div>
             <div className="flex-1 min-h-0 overflow-auto bg-slate-100">
               {previewLoading && <div className="h-full flex items-center justify-center text-gray-600">Loading preview...</div>}
-              {!previewLoading && previewFile?.type === "pdf" && <PdfCanvasPreview url={previewFile.url} />}
+              {!previewLoading && previewFile?.type === "pdf" && <PdfCanvasPreview url={previewFile.url} httpHeaders={previewFile.httpHeaders} />}
               {!previewLoading && previewFile?.type === "docx" && <div ref={docxPreviewRef} className="h-full overflow-auto p-2 sm:p-6 [&_.docx-wrapper]:!bg-slate-100 [&_.docx-wrapper]:!p-2 sm:[&_.docx-wrapper]:!p-6 [&_.docx]:!shadow-xl" />}
               {!previewLoading && previewFile?.type === "image" && <div className="h-full flex items-center justify-center p-4"><img src={previewFile.url} alt={previewFile.name} className="max-w-full max-h-full object-contain" /></div>}
               {!previewLoading && previewFile?.type === "unsupported" && <div className="p-8 text-center text-gray-600">Is file format ka browser preview available nahi hai. Download button se file open karein.</div>}

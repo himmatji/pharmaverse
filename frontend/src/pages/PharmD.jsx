@@ -104,7 +104,7 @@ const unitColors = [
 
 
 // Responsive in-page PDF renderer (works on desktop and mobile without browser PDF plugins).
-const PdfCanvasPreview = ({ url }) => {
+const PdfCanvasPreview = ({ url, httpHeaders = undefined }) => {
   const containerRef = useRef(null);
   const [status, setStatus] = useState("Loading PDF...");
   const [error, setError] = useState("");
@@ -118,7 +118,15 @@ const PdfCanvasPreview = ({ url }) => {
       setStatus("Loading PDF...");
       setError("");
       try {
-        const loadingTask = pdfjsLib.getDocument({ url, isEvalSupported: false });
+        const loadingTask = pdfjsLib.getDocument({
+          url,
+          httpHeaders,
+          rangeChunkSize: 1024 * 1024,
+          disableAutoFetch: true,
+          disableStream: true,
+          withCredentials: false,
+          isEvalSupported: false,
+        });
         pdf = await loadingTask.promise;
         if (cancelled) {
           await pdf.destroy();
@@ -173,7 +181,7 @@ const PdfCanvasPreview = ({ url }) => {
       });
       if (pdf) pdf.destroy().catch(() => {});
     };
-  }, [url]);
+  }, [url, httpHeaders]);
 
   return (
     <div className="relative min-h-[55vh] max-h-[75vh] overflow-auto bg-slate-200 p-3 sm:p-5">
@@ -931,7 +939,10 @@ const PharmD = () => {
       const header = await response.data.slice(0, 5).text();
       if (header !== "%PDF-") throw new Error("Uploaded sample file valid PDF nahi hai.");
       const blobUrl = URL.createObjectURL(response.data);
-      setPdfPreview({ url: blobUrl, title: `Pharm.D ${selectedCategory} - Year ${year} Sample` });
+      setPdfPreview((current) => {
+        if (current?.isBlobUrl && current?.url) URL.revokeObjectURL(current.url);
+        return { url: blobUrl, isBlobUrl: true, title: `Pharm.D ${selectedCategory} - Year ${year} Sample` };
+      });
       toast.success("Sample preview ready.", { id: "pharmd-sample-preview" });
     } catch (error) {
       console.error("Pharm.D sample preview failed:", error);
@@ -1164,14 +1175,19 @@ const PharmD = () => {
     if (!(await ensureSelectedPharmDAccess())) return;
     try {
       const token = getToken();
-      const response = await axios.get(
-        `${API_BASE}/api/admin/public/preview/note/${item._id}`,
-        { headers: { Authorization: `Bearer ${token}` }, responseType: "blob" }
-      );
-      const header = await response.data.slice(0, 5).text();
-      if (header !== "%PDF-") throw new Error("Downloaded file valid PDF nahi hai.");
-      const blobUrl = URL.createObjectURL(response.data);
-      setPdfPreview({ url: blobUrl, title: item.title || item.fileName || "Pharm.D PDF Preview" });
+      if (!token) {
+        toast.error("Session expire ho gaya. Dobara login karo.");
+        return;
+      }
+      setPdfPreview((current) => {
+        if (current?.isBlobUrl && current?.url) URL.revokeObjectURL(current.url);
+        return {
+        url: `${API_BASE}/api/admin/public/preview/note/${item._id}`,
+        httpHeaders: { Authorization: `Bearer ${token}` },
+        isBlobUrl: false,
+        title: item.title || item.fileName || "Pharm.D PDF Preview",
+        };
+      });
     } catch (error) {
       toast.error(error.response?.status === 403
         ? "Is PDF ke liye payment required hai."
@@ -1938,7 +1954,7 @@ const PharmD = () => {
 
   useEffect(() => {
     return () => {
-      if (pdfPreview?.url) URL.revokeObjectURL(pdfPreview.url);
+      if (pdfPreview?.isBlobUrl && pdfPreview?.url) URL.revokeObjectURL(pdfPreview.url);
     };
   }, [pdfPreview]);
 
@@ -2018,13 +2034,16 @@ const PharmD = () => {
               <h3 className="min-w-0 truncate text-sm font-bold text-slate-800 sm:text-base">{pdfPreview.title}</h3>
               <button
                 type="button"
-                onClick={() => setPdfPreview(null)}
+                onClick={() => {
+                  if (pdfPreview?.isBlobUrl && pdfPreview?.url) URL.revokeObjectURL(pdfPreview.url);
+                  setPdfPreview(null);
+                }}
                 className="shrink-0 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200"
               >
                 Close ✕
               </button>
             </div>
-            <PdfCanvasPreview url={pdfPreview.url} />
+            <PdfCanvasPreview url={pdfPreview.url} httpHeaders={pdfPreview.httpHeaders} />
           </div>
         </div>
       )}

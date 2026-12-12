@@ -34,7 +34,7 @@ const interviewBanner =
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 // High-resolution in-app PDF renderer for desktop and mobile browsers.
-const PdfCanvasPreview = ({ url }) => {
+const PdfCanvasPreview = ({ url, httpHeaders = null }) => {
   const containerRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -52,13 +52,16 @@ const PdfCanvasPreview = ({ url }) => {
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`PDF request failed (${response.status})`);
-        const buffer = await response.arrayBuffer();
-        const signature = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(5, buffer.byteLength)));
-        if (signature !== "%PDF-") throw new Error("Server se valid PDF data nahi mili. Original PDF dobara upload karein.");
-
-        loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        // Load protected PDFs directly through PDF.js. This allows HTTP
+        // byte-range requests instead of downloading the entire PDF first.
+        loadingTask = pdfjsLib.getDocument({
+          url,
+          httpHeaders: httpHeaders || undefined,
+          rangeChunkSize: 1024 * 1024,
+          disableAutoFetch: true,
+          disableStream: true,
+          withCredentials: false,
+        });
         pdfDocument = await loadingTask.promise;
         if (cancelled) return;
 
@@ -118,7 +121,7 @@ const PdfCanvasPreview = ({ url }) => {
       try { pdfDocument?.destroy(); } catch { /* ignore */ }
       if (container) container.replaceChildren();
     };
-  }, [url]);
+  }, [url, httpHeaders]);
 
   return (
     <div className="relative min-h-0 flex-1 overflow-y-auto bg-slate-200 p-2 sm:p-4">
@@ -412,16 +415,12 @@ const InterviewPrep = () => {
   };
 
   const closeProtectedPreview = () => {
-    setProtectedPreview((current) => {
-      if (current?.url) URL.revokeObjectURL(current.url);
-      return null;
-    });
+    setProtectedPreview(null);
   };
 
   useEffect(() => () => {
     if (samplePreviewUrl) URL.revokeObjectURL(samplePreviewUrl);
-    if (protectedPreview?.url) URL.revokeObjectURL(protectedPreview.url);
-  }, [samplePreviewUrl, protectedPreview]);
+  }, [samplePreviewUrl]);
 
   const fetchProtectedFile = async (item, mode) => {
     if (!item?._id) {
@@ -435,23 +434,24 @@ const InterviewPrep = () => {
 
     setLoadingItemId(item._id);
     try {
-      const endpoint = mode === "preview" ? "preview" : "download";
-      const response = await axios.get(
-        `${API_BASE}/api/admin/public/${endpoint}/interview-pdf/${item._id}`,
-        {
-          headers: getAuthHeaders(),
-          responseType: "blob",
-          timeout: 60000,
-        }
-      );
       if (mode === "preview") {
-        const objectUrl = await makeValidatedPdfUrl(response.data);
-        setProtectedPreview((current) => {
-          if (current?.url) URL.revokeObjectURL(current.url);
-          return { url: objectUrl, title: item.title || item.fileName || "Interview Material" };
+        // Keep the protected endpoint URL and pass the auth token to PDF.js.
+        // PDF.js can then request only the required byte ranges.
+        setProtectedPreview({
+          url: `${API_BASE}/api/admin/public/preview/interview-pdf/${item._id}`,
+          httpHeaders: getAuthHeaders(),
+          title: item.title || item.fileName || "Interview Material",
         });
         toast.success("PDF preview ready");
       } else {
+        const response = await axios.get(
+          `${API_BASE}/api/admin/public/download/interview-pdf/${item._id}`,
+          {
+            headers: getAuthHeaders(),
+            responseType: "blob",
+            timeout: 60000,
+          }
+        );
         const blob = response.data instanceof Blob
           ? response.data
           : new Blob([response.data], { type: response.headers?.["content-type"] || "application/octet-stream" });
@@ -1266,7 +1266,10 @@ const InterviewPrep = () => {
               <div className="min-w-0"><h3 className="truncate font-bold text-gray-900">{protectedPreview.title}</h3><p className="text-xs text-gray-500">High-resolution PDF preview</p></div>
               <button type="button" onClick={closeProtectedPreview} className="shrink-0 rounded-full p-2 text-gray-500 hover:bg-gray-100" aria-label="Close PDF preview"><X size={21} /></button>
             </div>
-            <PdfCanvasPreview url={protectedPreview.url} />
+            <PdfCanvasPreview
+              url={protectedPreview.url}
+              httpHeaders={protectedPreview.httpHeaders}
+            />
           </div>
         </div>
       )}
