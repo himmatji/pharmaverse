@@ -5496,27 +5496,64 @@ const sendStoredFile = async (
     };
 
     // Disk-backed files are served from the private upload directory.
-    // Check filePath first (not only isDirectFile): older/newer records may
-    // have a valid disk path while the boolean flag is missing or stale.
+    // Older deployments may have saved an absolute path using a different
+    // process working directory. In that case, safely retry the stored
+    // basename inside the current private upload directory.
     if (item.filePath) {
-      const resolvedPath = path.resolve(item.filePath);
       const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
       const allowedPrefix = `${allowedRoot}${path.sep}`;
+      const rawStoredPath = String(item.filePath);
+      const resolvedStoredPath = path.resolve(rawStoredPath);
+      const storedBaseName = path.basename(rawStoredPath);
 
-      if (!resolvedPath.startsWith(allowedPrefix)) {
-        return res.status(403).json({
-          success: false,
-          message: "Invalid file location"
-        });
+      const candidates = [];
+      if (
+        resolvedStoredPath.startsWith(allowedPrefix) &&
+        resolvedStoredPath !== allowedRoot
+      ) {
+        candidates.push(resolvedStoredPath);
       }
 
-      if (!fs.existsSync(resolvedPath)) {
-        // Continue to legacy Base64 only if it actually exists. This keeps
-        // older records readable while reporting missing disk files clearly.
+      // Basename-only recovery is constrained to DIRECT_UPLOAD_DIR and
+      // cannot traverse outside that directory.
+      if (
+        storedBaseName &&
+        storedBaseName !== "." &&
+        storedBaseName !== ".." &&
+        !storedBaseName.includes(path.sep)
+      ) {
+        const recoveredPath = path.resolve(allowedRoot, storedBaseName);
+        if (
+          recoveredPath.startsWith(allowedPrefix) &&
+          !candidates.includes(recoveredPath)
+        ) {
+          candidates.push(recoveredPath);
+        }
+      }
+
+      let resolvedPath = candidates.find((candidate) => {
+        try {
+          return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+        } catch (_error) {
+          return false;
+        }
+      });
+
+      if (!resolvedPath) {
+        // Preserve legacy Base64 records if a disk copy is unavailable.
         if (!item.fileData) {
+          console.error("Preview file missing:", {
+            type,
+            id: String(item._id),
+            storedPath: rawStoredPath,
+            uploadDirectory: allowedRoot
+          });
           return res.status(404).json({
             success: false,
-            message: "Physical file not found"
+            code: "PHYSICAL_FILE_NOT_FOUND",
+            message: "The database record exists, but its physical file is missing. Please re-upload this file.",
+            type,
+            id: String(item._id)
           });
         }
       } else {
@@ -5527,6 +5564,7 @@ const sendStoredFile = async (
           console.error("Stored file stat error:", statError);
           return res.status(500).json({
             success: false,
+            code: "FILE_STAT_FAILED",
             message: "Unable to read stored file"
           });
         }
@@ -5534,6 +5572,7 @@ const sendStoredFile = async (
         if (!stat.isFile()) {
           return res.status(404).json({
             success: false,
+            code: "STORED_PATH_NOT_FILE",
             message: "Stored path is not a file"
           });
         }
@@ -5541,10 +5580,14 @@ const sendStoredFile = async (
         const mimeType = item.fileType || "application/octet-stream";
         res.setHeader("Content-Type", mimeType);
         res.setHeader("Accept-Ranges", "bytes");
-        // PDF.js runs in the browser and must be able to inspect range headers
-        // on this cross-origin API response before issuing partial requests.
-        res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Range, Content-Length, Content-Disposition");
-        res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(safeFileName)}`);
+        res.setHeader(
+          "Access-Control-Expose-Headers",
+          "Accept-Ranges, Content-Range, Content-Length, Content-Disposition"
+        );
+        res.setHeader(
+          "Content-Disposition",
+          `${disposition}; filename*=UTF-8''${encodeURIComponent(safeFileName)}`
+        );
         res.setHeader("Cache-Control", "private, no-store");
 
         let range = null;
@@ -5556,34 +5599,44 @@ const sendStoredFile = async (
             return res.status(416).end();
           }
 
-          let start = match[1] ? Number(match[1]) : null;
-          let end = match[2] ? Number(match[2]) : null;
+          let rangeStart = match[1] ? Number(match[1]) : null;
+          let rangeEnd = match[2] ? Number(match[2]) : null;
 
-          if (start === null) {
-            const suffixLength = end;
+          if (rangeStart === null) {
+            const suffixLength = rangeEnd;
             if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
               res.setHeader("Content-Range", `bytes */${stat.size}`);
               return res.status(416).end();
             }
-            start = Math.max(stat.size - suffixLength, 0);
-            end = stat.size - 1;
+            rangeStart = Math.max(stat.size - suffixLength, 0);
+            rangeEnd = stat.size - 1;
           } else {
-            if (!Number.isSafeInteger(start) || start < 0 || start >= stat.size) {
+            if (
+              !Number.isSafeInteger(rangeStart) ||
+              rangeStart < 0 ||
+              rangeStart >= stat.size
+            ) {
               res.setHeader("Content-Range", `bytes */${stat.size}`);
               return res.status(416).end();
             }
-            if (end === null) end = stat.size - 1;
-            if (!Number.isSafeInteger(end) || end < start) {
+            if (rangeEnd === null) rangeEnd = stat.size - 1;
+            if (
+              !Number.isSafeInteger(rangeEnd) ||
+              rangeEnd < rangeStart
+            ) {
               res.setHeader("Content-Range", `bytes */${stat.size}`);
               return res.status(416).end();
             }
-            end = Math.min(end, stat.size - 1);
+            rangeEnd = Math.min(rangeEnd, stat.size - 1);
           }
 
-          range = { start, end };
+          range = { start: rangeStart, end: rangeEnd };
           res.status(206);
-          res.setHeader("Content-Range", `bytes ${start}-${end}/${stat.size}`);
-          res.setHeader("Content-Length", end - start + 1);
+          res.setHeader(
+            "Content-Range",
+            `bytes ${rangeStart}-${rangeEnd}/${stat.size}`
+          );
+          res.setHeader("Content-Length", rangeEnd - rangeStart + 1);
         } else {
           res.status(200);
           res.setHeader("Content-Length", stat.size);
@@ -5591,13 +5644,13 @@ const sendStoredFile = async (
 
         await recordUserDownload();
 
-        const streamOptions = range || {};
-        const fileStream = fs.createReadStream(resolvedPath, streamOptions);
+        const fileStream = fs.createReadStream(resolvedPath, range || {});
         fileStream.on("error", (streamError) => {
           console.error("Stored file stream error:", streamError);
           if (!res.headersSent) {
             res.status(500).json({
               success: false,
+              code: "FILE_STREAM_FAILED",
               message: "Failed to stream stored file"
             });
           } else {
