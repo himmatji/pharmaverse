@@ -128,10 +128,17 @@ const Navbar = () => {
 
     checkAuth();
 
+    // Re-check auth after same-tab login/logout flows as well as other-tab changes.
     window.addEventListener("storage", checkAuth);
+    window.addEventListener("authChanged", checkAuth);
+    window.addEventListener("userLoggedIn", checkAuth);
+    window.addEventListener("userLoggedOut", checkAuth);
 
     return () => {
       window.removeEventListener("storage", checkAuth);
+      window.removeEventListener("authChanged", checkAuth);
+      window.removeEventListener("userLoggedIn", checkAuth);
+      window.removeEventListener("userLoggedOut", checkAuth);
     };
   }, []);
 
@@ -147,6 +154,11 @@ const Navbar = () => {
       const token =
         localStorage.getItem("token") ||
         localStorage.getItem("userToken");
+
+      // Admin notices should popup only for an authenticated user.
+      // This also avoids saving popup history under a temporary token key
+      // before the user's ID is available during initial page loading.
+      if (!isLoggedIn || !user) return;
 
       if (!token) {
         if (isMounted) setNotificationCount(0);
@@ -299,10 +311,10 @@ const Navbar = () => {
       window.removeEventListener("notificationsUpdated", handleNotificationUpdate);
       window.removeEventListener("storage", handleNotificationUpdate);
     };
-    // NOTE: showNotifications / selectedNotification intentionally removed from
-    // deps. Including them caused the effect to re-run on every popup open/close
-    // and re-triggered the popup every 10 seconds.
-  }, [isLoggedIn, user]);
+    // Recreate the polling closure when the notification panel opens/closes.
+    // Popup-seen IDs are persisted before display, so this cannot repeat the
+    // same notice after a refresh or when this effect is recreated.
+  }, [isLoggedIn, user, showNotifications, selectedNotification]);
 
   // Save the prompt state on the server so old users never see it again
   // just because they log in from a new browser or device.
@@ -3608,6 +3620,7 @@ const Navbar = () => {
         }
         onLoginSuccess={() => {
           setShowLoginModal(false);
+          window.dispatchEvent(new Event("authChanged"));
           window.location.reload();
         }}
       />
