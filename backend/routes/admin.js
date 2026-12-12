@@ -5495,23 +5495,15 @@ const sendStoredFile = async (
       }
     };
 
-    // Large direct files are stored on disk.
-    if (
-      item.isDirectFile &&
-      item.filePath
-    ) {
-      const resolvedPath = path.resolve(
-        item.filePath
-      );
-      const allowedRoot = path.resolve(
-        DIRECT_UPLOAD_DIR
-      );
+    // Disk-backed files are served from the private upload directory.
+    // Check filePath first (not only isDirectFile): older/newer records may
+    // have a valid disk path while the boolean flag is missing or stale.
+    if (item.filePath) {
+      const resolvedPath = path.resolve(item.filePath);
+      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
+      const allowedPrefix = `${allowedRoot}${path.sep}`;
 
-      if (
-        !resolvedPath.startsWith(
-          `${allowedRoot}${path.sep}`
-        )
-      ) {
+      if (!resolvedPath.startsWith(allowedPrefix)) {
         return res.status(403).json({
           success: false,
           message: "Invalid file location"
@@ -5519,36 +5511,98 @@ const sendStoredFile = async (
       }
 
       if (!fs.existsSync(resolvedPath)) {
-        return res.status(404).json({
-          success: false,
-          message: "Physical file not found"
+        // Continue to legacy Base64 only if it actually exists. This keeps
+        // older records readable while reporting missing disk files clearly.
+        if (!item.fileData) {
+          return res.status(404).json({
+            success: false,
+            message: "Physical file not found"
+          });
+        }
+      } else {
+        let stat;
+        try {
+          stat = await fs.promises.stat(resolvedPath);
+        } catch (statError) {
+          console.error("Stored file stat error:", statError);
+          return res.status(500).json({
+            success: false,
+            message: "Unable to read stored file"
+          });
+        }
+
+        if (!stat.isFile()) {
+          return res.status(404).json({
+            success: false,
+            message: "Stored path is not a file"
+          });
+        }
+
+        const mimeType = item.fileType || "application/octet-stream";
+        res.setHeader("Content-Type", mimeType);
+        res.setHeader("Accept-Ranges", "bytes");
+        res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(safeFileName)}`);
+        res.setHeader("Cache-Control", "private, no-store");
+
+        let range = null;
+        const rangeHeader = req.headers.range;
+        if (rangeHeader) {
+          const match = String(rangeHeader).match(/^bytes=(\d*)-(\d*)$/);
+          if (!match || (!match[1] && !match[2])) {
+            res.setHeader("Content-Range", `bytes */${stat.size}`);
+            return res.status(416).end();
+          }
+
+          let start = match[1] ? Number(match[1]) : null;
+          let end = match[2] ? Number(match[2]) : null;
+
+          if (start === null) {
+            const suffixLength = end;
+            if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
+              res.setHeader("Content-Range", `bytes */${stat.size}`);
+              return res.status(416).end();
+            }
+            start = Math.max(stat.size - suffixLength, 0);
+            end = stat.size - 1;
+          } else {
+            if (!Number.isSafeInteger(start) || start < 0 || start >= stat.size) {
+              res.setHeader("Content-Range", `bytes */${stat.size}`);
+              return res.status(416).end();
+            }
+            if (end === null) end = stat.size - 1;
+            if (!Number.isSafeInteger(end) || end < start) {
+              res.setHeader("Content-Range", `bytes */${stat.size}`);
+              return res.status(416).end();
+            }
+            end = Math.min(end, stat.size - 1);
+          }
+
+          range = { start, end };
+          res.status(206);
+          res.setHeader("Content-Range", `bytes ${start}-${end}/${stat.size}`);
+          res.setHeader("Content-Length", end - start + 1);
+        } else {
+          res.status(200);
+          res.setHeader("Content-Length", stat.size);
+        }
+
+        await recordUserDownload();
+
+        const streamOptions = range || {};
+        const fileStream = fs.createReadStream(resolvedPath, streamOptions);
+        fileStream.on("error", (streamError) => {
+          console.error("Stored file stream error:", streamError);
+          if (!res.headersSent) {
+            res.status(500).json({
+              success: false,
+              message: "Failed to stream stored file"
+            });
+          } else {
+            res.destroy(streamError);
+          }
         });
+        return fileStream.pipe(res);
       }
-
-      const stat =
-        fs.statSync(resolvedPath);
-
-      res.setHeader(
-        "Content-Type",
-        item.fileType ||
-          "application/octet-stream"
-      );
-
-      res.setHeader(
-        "Content-Length",
-        stat.size
-      );
-
-      res.setHeader(
-        "Content-Disposition",
-        `${disposition}; filename="${safeFileName}"`
-      );
-
-      await recordUserDownload();
-
-      return fs.createReadStream(
-        resolvedPath
-      ).pipe(res);
     }
 
     // Legacy Notes / existing small files remain unchanged.
@@ -7259,6 +7313,9 @@ router.get("/monthly-revenue-history", adminAuth, async (req, res) => {
 /* =========================================================
    FINAL EXPORT
 ========================================================= */
+
+
+
 
 
 
