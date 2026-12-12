@@ -170,7 +170,11 @@ const PdfCanvasPreview = ({ url, httpHeaders = {} }) => {
           rangeChunkSize: 1024 * 1024,
           disableAutoFetch: true,
           disableStream: true,
-          withCredentials: true,
+          // API authentication is sent with the Authorization header above.
+          // Do not enable cookie credentials for this cross-origin API request:
+          // it can cause CORS "Failed to fetch" when the API does not allow
+          // credentialed requests from the frontend origin.
+          withCredentials: false,
         });
         pdfDocument = await loadingTask.promise;
         if (cancelled) return;
