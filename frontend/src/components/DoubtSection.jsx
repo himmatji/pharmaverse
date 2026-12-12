@@ -23,7 +23,7 @@ const API_BASE = import.meta.env.VITE_API_URL || "https://api.pharmaverse.co.in"
 
 const DoubtSection = () => {
   const [doubts, setDoubts] = useState([]);
-  const [visibleMessageCount, setVisibleMessageCount] = useState(5);
+  const [visibleDoubtCount, setVisibleDoubtCount] = useState(2);
   const [loading, setLoading] = useState(true);
   const [question, setQuestion] = useState("");
   const [posting, setPosting] = useState(false);
@@ -189,22 +189,10 @@ const DoubtSection = () => {
     setExpandedReplies((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Count every question and every reply as one chat message.
-  // Show only the first 5 messages initially, then 5 more per click.
-  const totalMessageCount = doubts.reduce(
-    (total, doubt) => total + 1 + (Array.isArray(doubt.replies) ? doubt.replies.length : 0),
-    0
-  );
-
-  let remainingVisibleMessages = visibleMessageCount;
-  const visibleDoubtEntries = [];
-  for (const doubt of doubts) {
-    if (remainingVisibleMessages <= 0) break;
-    const replies = Array.isArray(doubt.replies) ? doubt.replies : [];
-    const visibleReplyCount = Math.min(replies.length, Math.max(0, remainingVisibleMessages - 1));
-    visibleDoubtEntries.push({ doubt, visibleReplyCount });
-    remainingVisibleMessages -= 1 + visibleReplyCount;
-  }
+  // Show only two doubt cards initially; each click reveals the next two.
+  // Replies stay inside their own doubt card and do not affect this count.
+  const visibleDoubtEntries = doubts.slice(0, visibleDoubtCount);
+  const remainingDoubtCount = Math.max(0, doubts.length - visibleDoubtEntries.length);
 
   return (
     <section className="relative w-full py-14 sm:py-20 overflow-hidden">
@@ -387,7 +375,7 @@ const DoubtSection = () => {
           </div>
         ) : (
           <div className="space-y-5">
-            {visibleDoubtEntries.map(({ doubt, visibleReplyCount }) => {
+            {visibleDoubtEntries.map((doubt) => {
               const showReplies = expandedReplies[doubt._id] === true;
               return (
                 <div
@@ -478,7 +466,7 @@ const DoubtSection = () => {
                       doubt.replies &&
                       doubt.replies.length > 0 && (
                         <div className="mt-4 ml-4 sm:ml-14 space-y-3">
-                          {doubt.replies.slice(0, visibleReplyCount).map((reply) => (
+                          {doubt.replies.map((reply) => (
                             <div
                               key={reply._id}
                               className="flex items-start gap-3"
@@ -591,16 +579,29 @@ const DoubtSection = () => {
           </div>
         )}
 
-        {!loading && doubts.length > 2 && totalMessageCount > visibleMessageCount && (
-          <div className="flex justify-center mt-8">
-            <button
-              type="button"
-              onClick={() => setVisibleMessageCount((count) => count + 5)}
-              className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-2xl bg-gradient-to-r from-sky-400 via-blue-500 to-purple-500 text-white font-['Inter'] font-bold text-sm shadow-lg shadow-sky-500/25 hover:shadow-xl hover:scale-[1.03] active:scale-[0.98] transition-all duration-300"
-            >
-              View More ({Math.min(5, totalMessageCount - visibleMessageCount)} more)
-              <ChevronDown size={16} />
-            </button>
+        {!loading && (visibleDoubtCount > 2 || remainingDoubtCount > 0) && (
+          <div className="flex flex-wrap justify-center gap-3 mt-8">
+            {visibleDoubtCount > 2 && (
+              <button
+                type="button"
+                onClick={() => setVisibleDoubtCount((count) => Math.max(2, count - 2))}
+                className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-2xl bg-white/10 border border-white/20 text-sky-100 font-['Inter'] font-bold text-sm hover:bg-white/15 hover:border-sky-300/40 hover:scale-[1.03] active:scale-[0.98] transition-all duration-300"
+              >
+                View Less
+                <ChevronUp size={16} />
+              </button>
+            )}
+
+            {remainingDoubtCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setVisibleDoubtCount((count) => count + 2)}
+                className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-2xl bg-gradient-to-r from-sky-400 via-blue-500 to-purple-500 text-white font-['Inter'] font-bold text-sm shadow-lg shadow-sky-500/25 hover:shadow-xl hover:scale-[1.03] active:scale-[0.98] transition-all duration-300"
+              >
+                View More ({remainingDoubtCount})
+                <ChevronDown size={16} />
+              </button>
+            )}
           </div>
         )}
 
