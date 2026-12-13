@@ -17,6 +17,7 @@ import {
   PlayCircle,
   Lock,
   Eye,
+  X,
   Crown,
   Sparkles,
   Rocket,
@@ -283,6 +284,9 @@ const DPharm = () => {
   const [directError, setDirectError] = useState("");
   const [yearSamplePreview, setYearSamplePreview] = useState(null);
   const [protectedPdfPreview, setProtectedPdfPreview] = useState(null);
+  const [downloadProgress, setDownloadProgress] = useState(null);
+  const downloadControllerRef = useRef(null);
+  const downloadHideTimerRef = useRef(null);
   const [yearSampleLoading, setYearSampleLoading] = useState(false);
 
   const contentRequestIdRef = useRef(0);
@@ -928,6 +932,14 @@ const DPharm = () => {
         contentAbortControllerRef.current.abort();
         contentAbortControllerRef.current = null;
       }
+      if (downloadControllerRef.current) {
+        downloadControllerRef.current.abort();
+        downloadControllerRef.current = null;
+      }
+      if (downloadHideTimerRef.current) {
+        window.clearTimeout(downloadHideTimerRef.current);
+        downloadHideTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -1329,7 +1341,12 @@ const DPharm = () => {
     }
   };
 
-  const closeProtectedPdfPreview = () => setProtectedPdfPreview(null);
+  const closeProtectedPdfPreview = () => {
+    setProtectedPdfPreview((current) => {
+      if (current?.objectUrl) URL.revokeObjectURL(current.objectUrl);
+      return null;
+    });
+  };
 
   const handleView = async (item) => {
     if (!item?._id || !/^[a-fA-F0-9]{24}$/.test(String(item._id))) {
@@ -1351,20 +1368,88 @@ const DPharm = () => {
         return;
       }
 
+      const fileName = item.fileName || item.title || `DPharm-${item._id}`;
+      const extension = fileName.split(".").pop()?.toLowerCase() || "";
+      const declaredType = String(
+        item.mimeType || item.mimetype || item.fileType || item.contentType || ""
+      ).toLowerCase();
+
+      if (extension === "pdf" || declaredType.includes("pdf")) {
+        setProtectedPdfPreview({
+          id: item._id,
+          title: fileName,
+          kind: "pdf",
+          url: `${API_BASE}/api/admin/public/preview/note/${item._id}`,
+          httpHeaders: { Authorization: `Bearer ${token}` },
+        });
+        return;
+      }
+
+      setProtectedPdfPreview({ id: item._id, title: fileName, kind: "loading" });
+
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/download/note/${item._id}`,
+        {
+          responseType: "blob",
+          timeout: 0,
+          headers: { Authorization: `Bearer ${token}`, Accept: "*/*" },
+        }
+      );
+
+      const responseType = String(
+        response.headers?.["content-type"] || declaredType || "application/octet-stream"
+      ).split(";")[0].trim().toLowerCase();
+      const blob = response.data instanceof Blob
+        ? response.data
+        : new Blob([response.data], { type: responseType });
+
+      if (!blob.size) throw new Error("File empty hai ya server se receive nahi hui.");
+
+      const textExtensions = [
+        "txt", "json", "csv", "tsv", "xml", "html", "htm", "css", "js",
+        "jsx", "ts", "tsx", "md", "markdown", "log", "yaml", "yml",
+        "py", "java", "c", "cpp", "h", "sql", "sh", "env", "ini",
+      ];
+      const isText =
+        responseType.startsWith("text/") ||
+        responseType.includes("json") ||
+        responseType.includes("xml") ||
+        responseType.includes("javascript") ||
+        textExtensions.includes(extension);
+
+      const inferredTypes = {
+        png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+        webp: "image/webp", svg: "image/svg+xml", mp4: "video/mp4", webm: "video/webm",
+        mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", pdf: "application/pdf",
+      };
+      const finalType = responseType === "application/octet-stream"
+        ? (declaredType || inferredTypes[extension] || responseType)
+        : responseType;
+      const previewBlob = finalType !== blob.type ? new Blob([blob], { type: finalType }) : blob;
+      const objectUrl = URL.createObjectURL(previewBlob);
+      const textContent = isText ? await blob.text() : null;
+
       setProtectedPdfPreview({
         id: item._id,
-        title: item.title || item.fileName || "D.Pharm PDF",
-        url: `${API_BASE}/api/admin/public/preview/note/${item._id}`,
-        httpHeaders: { Authorization: `Bearer ${token}` },
+        title: fileName,
+        kind: isText ? "text" :
+          finalType.startsWith("image/") ? "image" :
+          finalType.startsWith("video/") ? "video" :
+          finalType.startsWith("audio/") ? "audio" : "unsupported",
+        contentType: finalType,
+        textContent,
+        url: objectUrl,
+        objectUrl,
       });
     } catch (error) {
       console.error("D.Pharm preview error:", error);
+      setProtectedPdfPreview(null);
       toast.error(
         error.response?.status === 401
           ? "Session expired. Please login again."
           : error.response?.status === 403
             ? "Payment required for this content."
-            : error.message || "PDF preview failed."
+            : error.response?.data?.message || error.message || "File preview failed."
       );
     }
   };
@@ -1382,6 +1467,12 @@ const DPharm = () => {
       return;
     }
 
+    if (downloadControllerRef.current) {
+      toast.error("Ek download already chal raha hai.");
+      return;
+    }
+
+    let activeController = null;
     try {
       const hasAccess = await checkDPharmAccess();
       if (!hasAccess) {
@@ -1389,36 +1480,146 @@ const DPharm = () => {
         return;
       }
 
+      if (downloadHideTimerRef.current) {
+        window.clearTimeout(downloadHideTimerRef.current);
+        downloadHideTimerRef.current = null;
+      }
+
+      const controller = new AbortController();
+      activeController = controller;
+      downloadControllerRef.current = controller;
+      setDownloadProgress({ id: item._id, active: true, percent: 0, loaded: 0, total: 0 });
+
       const response = await axios.get(
         `${API_BASE}/api/admin/public/download/note/${item._id}`,
         {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${token}`, Accept: "*/*" },
           responseType: "blob",
+          signal: controller.signal,
+          timeout: 0,
+          onDownloadProgress: (event) => {
+            const loaded = event.loaded || 0;
+            const total = event.total || 0;
+            const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null;
+            setDownloadProgress((current) =>
+              current?.id === item._id && current.active
+                ? { ...current, percent, loaded, total }
+                : current
+            );
+          },
         }
       );
 
-      const fileBlob = new Blob([response.data], {
-        type: response.headers["content-type"] || "application/pdf",
-      });
+      if (controller.signal.aborted) return;
+
+      const contentType = response.headers?.["content-type"] || "application/octet-stream";
+      const fileBlob = response.data instanceof Blob
+        ? response.data
+        : new Blob([response.data], { type: contentType });
+
+      if (contentType.includes("application/json") && !String(item.fileName || "").toLowerCase().endsWith(".json")) {
+        const errorText = await fileBlob.text();
+        try {
+          const payload = JSON.parse(errorText);
+          if (payload?.success === false || payload?.error) {
+            throw new Error(payload?.message || payload?.error || "File access denied.");
+          }
+        } catch (parseError) {
+          if (parseError instanceof Error && !/Unexpected token|JSON/.test(parseError.message)) {
+            throw parseError;
+          }
+        }
+      }
+
+      if (!fileBlob.size) throw new Error("Downloaded file empty hai. Dobara try karo.");
+
       const fileUrl = URL.createObjectURL(fileBlob);
       const anchor = document.createElement("a");
       anchor.href = fileUrl;
-      anchor.download = item.fileName || `${item.title || "DPharm-Notes"}.pdf`;
+      anchor.download = item.fileName || item.title || `DPharm-${item._id}`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(fileUrl), 30000);
+
+      setDownloadProgress({
+        id: item._id,
+        active: false,
+        percent: 100,
+        loaded: fileBlob.size,
+        total: fileBlob.size,
+      });
       toast.success("Download started!");
+
+      window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
+      downloadHideTimerRef.current = window.setTimeout(() => {
+        setDownloadProgress((current) => current?.id === item._id ? null : current);
+        downloadHideTimerRef.current = null;
+      }, 3000);
     } catch (error) {
-      console.error("D.Pharm download error:", error);
-      toast.error(
-        error.response?.status === 401
-          ? "Session expired. Please login again."
-          : error.response?.status === 403
-            ? "Payment required for this content."
-            : error.response?.data?.message || "Download failed. Please try again."
-      );
+      const wasCancelled =
+        error?.code === "ERR_CANCELED" ||
+        error?.name === "CanceledError" ||
+        axios.isCancel?.(error) ||
+        downloadControllerRef.current?.signal?.aborted;
+
+      if (wasCancelled) {
+        setDownloadProgress((current) => current?.id === item._id ? null : current);
+        toast("Download cancelled.");
+      } else {
+        console.error("D.Pharm download error:", error);
+        setDownloadProgress((current) => current?.id === item._id ? null : current);
+        toast.error(
+          error.response?.status === 401
+            ? "Session expired. Please login again."
+            : error.response?.status === 403
+              ? "Payment required for this content."
+              : error.response?.data?.message || error.message || "Download failed. Please try again."
+        );
+      }
+    } finally {
+      if (downloadControllerRef.current === activeController) {
+        downloadControllerRef.current = null;
+      }
     }
+  };
+
+  const cancelDownload = (event, itemId) => {
+    event?.stopPropagation?.();
+    const controller = downloadControllerRef.current;
+    if (!controller) return;
+
+    controller.abort();
+    downloadControllerRef.current = null;
+    if (downloadHideTimerRef.current) {
+      window.clearTimeout(downloadHideTimerRef.current);
+      downloadHideTimerRef.current = null;
+    }
+    setDownloadProgress((current) => current?.id === itemId ? null : current);
+  };
+
+  const renderDownloadIndicator = (item, size = 14) => {
+    const isCurrent = downloadProgress?.id === item._id;
+    if (!isCurrent) return <Download size={size} />;
+    const percent = downloadProgress.percent;
+    return (
+      <span
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+        style={{
+          background: `conic-gradient(#10b981 ${percent ?? 0}%, #d1fae5 0)`,
+        }}
+        title={downloadProgress.active ? "Cancel download" : "Download complete"}
+      >
+        {downloadProgress.active ? (
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-red-600" aria-label="Cancel download">
+            <X size={size} strokeWidth={3} />
+          </span>
+        ) : (
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[8px] font-extrabold text-emerald-700">
+            100%
+          </span>
+        )}
+      </span>
+    );
   };
 
   // ========== YEAR-WISE SAMPLE PREVIEW ==========
@@ -1453,11 +1654,27 @@ const DPharm = () => {
       if (!isPdf && responseContentType === "application/pdf") {
         throw new Error("Server ne PDF header bheja hai, lekin actual PDF data nahi mila.");
       }
-      const contentType = isPdf ? "application/pdf" : responseContentType;
-      const blob = new Blob([rawBlob], { type: contentType });
       let fileName = response.headers?.["x-preview-file-name"] || `DPharm-${selectedCategory}-Year-${year}`;
       try { fileName = decodeURIComponent(fileName); } catch { /* keep original */ }
       if (isPdf && !/\.pdf$/i.test(fileName)) fileName += ".pdf";
+
+      const extension = fileName.split(".").pop()?.toLowerCase() || "";
+      const inferredTypes = {
+        txt: "text/plain", json: "application/json", csv: "text/csv", xml: "application/xml",
+        html: "text/html", htm: "text/html", md: "text/markdown", js: "text/javascript",
+        png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+        webp: "image/webp", svg: "image/svg+xml", mp4: "video/mp4", webm: "video/webm",
+        mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
+      };
+      const contentType = isPdf ? "application/pdf" :
+        (responseContentType === "application/octet-stream"
+          ? (inferredTypes[extension] || responseContentType)
+          : responseContentType);
+      const blob = new Blob([rawBlob], { type: contentType });
+      const text = contentType.startsWith("text/") ||
+        contentType.includes("json") || contentType.includes("xml") ||
+        ["txt", "json", "csv", "tsv", "xml", "html", "htm", "css", "js", "md", "log", "yaml", "yml"].includes(extension);
+      const textContent = text ? await blob.text() : null;
       const url = URL.createObjectURL(blob);
       setYearSamplePreview((current) => {
         if (current?.url) URL.revokeObjectURL(current.url);
@@ -1465,7 +1682,8 @@ const DPharm = () => {
           url, contentType, fileName, year,
           category: selectedCategory,
           language: selectedLanguage,
-          text: contentType.startsWith("text/") || contentType.includes("json"),
+          text,
+          textContent,
           isPdf,
         };
       });
@@ -2075,11 +2293,15 @@ const DPharm = () => {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleDownload(item);
+                            if (downloadProgress?.id === item._id && downloadProgress.active) {
+                              cancelDownload(e, item._id);
+                            } else {
+                              handleDownload(item);
+                            }
                           }}
                           className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-3 py-2 rounded-lg font-['Inter'] font-semibold text-xs flex items-center justify-center gap-1.5 hover:shadow-lg hover:scale-105 transition-all"
                         >
-                          <Download size={14} />Download
+                          {renderDownloadIndicator(item, 14)}Download
                         </button>
                       </div>
                     </div>
@@ -2279,11 +2501,15 @@ const DPharm = () => {
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleDownload(item);
+                                      if (downloadProgress?.id === item._id && downloadProgress.active) {
+                                        cancelDownload(e, item._id);
+                                      } else {
+                                        handleDownload(item);
+                                      }
                                     }}
                                     className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-2 py-1.5 rounded-lg font-['Inter'] font-semibold text-[9px] sm:text-xs flex items-center justify-center gap-1 hover:shadow-lg transition-all duration-300"
                                   >
-                                    <Download size={12} />
+                                    {renderDownloadIndicator(item, 12)}
                                     Download
                                   </button>
                                 </div>
@@ -2398,10 +2624,59 @@ const DPharm = () => {
         <div className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-2 sm:p-5">
           <div className="flex h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
-              <h3 className="min-w-0 truncate text-sm font-bold text-gray-900 sm:text-base">{protectedPdfPreview.title}</h3>
-              <button type="button" onClick={closeProtectedPdfPreview} className="shrink-0 rounded-lg bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-700">Close</button>
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-gray-900 sm:text-base">
+                  {protectedPdfPreview.kind === "pdf" ? "PDF Preview" : "File Preview"}
+                </h3>
+                <p className="truncate text-xs text-gray-500">{protectedPdfPreview.title}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {protectedPdfPreview.objectUrl && (
+                  <a href={protectedPdfPreview.objectUrl} download={protectedPdfPreview.title}
+                    className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white">Download</a>
+                )}
+                <button type="button" onClick={closeProtectedPdfPreview}
+                  className="rounded-lg bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-700">Close</button>
+              </div>
             </div>
-            <PdfCanvasPreview url={protectedPdfPreview.url} httpHeaders={protectedPdfPreview.httpHeaders} />
+            {protectedPdfPreview.kind === "loading" ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center bg-gray-50">
+                <div className="text-center">
+                  <div className="mx-auto mb-3 h-9 w-9 animate-spin rounded-full border-4 border-blue-200 border-t-blue-600" />
+                  <p className="text-sm font-semibold text-gray-600">Loading file preview...</p>
+                </div>
+              </div>
+            ) : protectedPdfPreview.kind === "pdf" ? (
+              <PdfCanvasPreview url={protectedPdfPreview.url} httpHeaders={protectedPdfPreview.httpHeaders} />
+            ) : protectedPdfPreview.kind === "text" ? (
+              <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3 sm:p-6">
+                <pre className="mx-auto min-h-full max-w-5xl whitespace-pre-wrap break-words rounded-xl bg-white p-4 text-left font-mono text-xs leading-6 text-gray-800 shadow sm:p-6 sm:text-sm">
+                  {protectedPdfPreview.textContent}
+                </pre>
+              </div>
+            ) : protectedPdfPreview.kind === "image" ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-slate-100 p-3">
+                <img src={protectedPdfPreview.url} alt={protectedPdfPreview.title} className="max-h-full max-w-full object-contain" />
+              </div>
+            ) : protectedPdfPreview.kind === "video" ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-2">
+                <video src={protectedPdfPreview.url} controls playsInline className="max-h-full max-w-full" />
+              </div>
+            ) : protectedPdfPreview.kind === "audio" ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-100 p-6">
+                <audio src={protectedPdfPreview.url} controls className="w-full max-w-xl" />
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-gray-50 p-6 text-center">
+                <FileText className="h-14 w-14 text-blue-500" />
+                <p className="text-base font-bold text-gray-800">Preview is not supported for this file format.</p>
+                <p className="max-w-lg text-sm text-gray-500">Download this file and open it with a compatible application.</p>
+                {protectedPdfPreview.objectUrl && (
+                  <a href={protectedPdfPreview.objectUrl} download={protectedPdfPreview.title}
+                    className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white">Download and Open</a>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2414,7 +2689,11 @@ const DPharm = () => {
                 <h3 className="truncate text-base font-extrabold text-gray-900 sm:text-lg">D.Pharm Year {yearSamplePreview.year} - {yearSamplePreview.category}</h3>
                 <p className="text-xs text-gray-500">{yearSamplePreview.language} · Sample Preview · {yearSamplePreview.fileName}</p>
               </div>
-              <button type="button" onClick={closeYearSamplePreview} className="rounded-full px-3 py-1 text-2xl text-gray-500 hover:bg-gray-100" aria-label="Close preview">×</button>
+              <div className="flex shrink-0 items-center gap-2">
+                <a href={yearSamplePreview.url} download={yearSamplePreview.fileName}
+                  className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">Download</a>
+                <button type="button" onClick={closeYearSamplePreview} className="rounded-full px-3 py-1 text-2xl text-gray-500 hover:bg-gray-100" aria-label="Close preview">×</button>
+              </div>
             </div>
             <div className="min-h-[55vh] flex-1 overflow-auto bg-gray-100">
               {yearSamplePreview.isPdf || yearSamplePreview.contentType.includes("pdf") ? (
@@ -2422,12 +2701,17 @@ const DPharm = () => {
               ) : yearSamplePreview.contentType.startsWith("image/") ? (
                 <div className="flex min-h-[55vh] items-center justify-center p-4"><img src={yearSamplePreview.url} alt="Sample preview" className="max-h-[68vh] max-w-full object-contain" /></div>
               ) : yearSamplePreview.text ? (
-                <iframe title="D.Pharm text sample preview" src={yearSamplePreview.url} sandbox="" className="h-[70vh] w-full bg-white" />
+                <pre className="m-3 min-h-[55vh] whitespace-pre-wrap break-words rounded-xl bg-white p-4 text-left font-mono text-xs leading-6 text-gray-800 shadow sm:m-6 sm:p-6 sm:text-sm">{yearSamplePreview.textContent}</pre>
+              ) : yearSamplePreview.contentType.startsWith("video/") ? (
+                <div className="flex min-h-[55vh] items-center justify-center bg-black p-3"><video src={yearSamplePreview.url} controls playsInline className="max-h-[68vh] max-w-full" /></div>
+              ) : yearSamplePreview.contentType.startsWith("audio/") ? (
+                <div className="flex min-h-[55vh] items-center justify-center p-6"><audio src={yearSamplePreview.url} controls className="w-full max-w-xl" /></div>
               ) : (
                 <div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 p-6 text-center">
                   <FileText size={42} className="text-gray-400" />
-                  <p className="font-semibold text-gray-700">Is file type ka safe browser preview available nahi hai.</p>
-                  <p className="text-sm text-gray-500">Admin se PDF, TXT, JSON ya image format mein sample upload karwayein.</p>
+                  <p className="font-semibold text-gray-700">Browser preview is not supported for this file format.</p>
+                  <p className="text-sm text-gray-500">Download the file and open it with a compatible application.</p>
+                  <a href={yearSamplePreview.url} download={yearSamplePreview.fileName} className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white">Download and Open</a>
                 </div>
               )}
             </div>

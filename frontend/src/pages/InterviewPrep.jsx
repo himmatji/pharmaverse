@@ -132,6 +132,54 @@ const PdfCanvasPreview = ({ url, httpHeaders = null }) => {
   );
 };
 
+
+const getFileExtension = (name = "") =>
+  String(name).split("?")[0].split("#")[0].split(".").pop().toLowerCase();
+
+const getPreviewKind = (mime = "", fileName = "") => {
+  const type = String(mime || "").toLowerCase();
+  const ext = getFileExtension(fileName);
+  if (type.includes("pdf") || ext === "pdf") return "pdf";
+  if (type.startsWith("image/") || ["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif"].includes(ext)) return "image";
+  if (type.startsWith("video/") || ["mp4", "webm", "ogg", "mov", "m4v"].includes(ext)) return "video";
+  if (type.startsWith("audio/") || ["mp3", "wav", "ogg", "m4a", "aac", "flac"].includes(ext)) return "audio";
+  if (type.startsWith("text/") || ["txt", "json", "csv", "xml", "html", "css", "js", "jsx", "ts", "tsx", "md", "log", "yaml", "yml"].includes(ext)) return "text";
+  if (["doc", "docx", "xls", "xlsx", "ppt", "pptx"].includes(ext)) return "office";
+  return "other";
+};
+
+const UniversalFilePreview = ({ file }) => {
+  const [textContent, setTextContent] = useState("Loading file...");
+  useEffect(() => {
+    let active = true;
+    if (file?.kind === "text" && file?.blob) {
+      file.blob.text().then((text) => {
+        if (!active) return;
+        if (getFileExtension(file.name) === "json") {
+          try { setTextContent(JSON.stringify(JSON.parse(text), null, 2)); }
+          catch { setTextContent(text); }
+        } else setTextContent(text);
+      }).catch(() => active && setTextContent("This text file could not be displayed."));
+    }
+    return () => { active = false; };
+  }, [file]);
+
+  if (!file) return null;
+  if (file.kind === "pdf") return <PdfCanvasPreview url={file.url} />;
+  if (file.kind === "image") return <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-slate-100 p-3 sm:p-6"><img src={file.url} alt={file.name} className="max-h-full max-w-full object-contain" /></div>;
+  if (file.kind === "video") return <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-2"><video src={file.url} controls playsInline className="max-h-full max-w-full" /></div>;
+  if (file.kind === "audio") return <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-100 p-6"><audio src={file.url} controls className="w-full max-w-xl" /></div>;
+  if (file.kind === "text") return <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-4 text-xs sm:text-sm text-slate-800">{textContent}</pre>;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-slate-50 p-6 text-center">
+      <FileText size={42} className="text-slate-400" />
+      <p className="font-semibold text-slate-800">This file format cannot be rendered directly in the browser.</p>
+      <p className="text-sm text-slate-500">The original file is available to open or download.</p>
+      <a href={file.url} download={file.name} target="_blank" rel="noreferrer" className="rounded-xl bg-sky-600 px-4 py-2 font-semibold text-white">Open / Download file</a>
+    </div>
+  );
+};
+
 const InterviewPrep = () => {
   const navigate = useNavigate();
   const [pdfs, setPdfs] = useState([]);
@@ -150,6 +198,8 @@ const InterviewPrep = () => {
   const [sampleLoading, setSampleLoading] = useState(false);
   const [samplePreviewUrl, setSamplePreviewUrl] = useState("");
   const [protectedPreview, setProtectedPreview] = useState(null);
+  const [downloadState, setDownloadState] = useState(null);
+  const downloadAbortControllerRef = useRef(null);
 
   /* =========================
      SAFE MOBILE / BROWSER BACK
@@ -415,8 +465,23 @@ const InterviewPrep = () => {
   };
 
   const closeProtectedPreview = () => {
-    setProtectedPreview(null);
+    setProtectedPreview((current) => {
+      if (current?.url?.startsWith("blob:")) URL.revokeObjectURL(current.url);
+      return null;
+    });
   };
+
+  const cancelFileDownload = () => {
+    downloadAbortControllerRef.current?.abort();
+    downloadAbortControllerRef.current = null;
+    setDownloadState(null);
+    toast("Download cancelled.");
+  };
+
+  useEffect(() => () => {
+    downloadAbortControllerRef.current?.abort();
+    if (protectedPreview?.url?.startsWith("blob:")) URL.revokeObjectURL(protectedPreview.url);
+  }, [protectedPreview]);
 
   useEffect(() => () => {
     if (samplePreviewUrl) URL.revokeObjectURL(samplePreviewUrl);
@@ -428,55 +493,103 @@ const InterviewPrep = () => {
       return;
     }
     if (!getUserToken()) {
-      toast.error("PDF access ke liye pehle login karo.");
+      toast.error("File access ke liye pehle login karo.");
       return;
     }
 
-    setLoadingItemId(item._id);
+    const fallbackName = item.fileName || item.originalName || item.title || "interview-material";
+    if (mode === "preview") setLoadingItemId(item._id);
+
+    const controller = mode === "download" ? new AbortController() : null;
+    if (controller) {
+      downloadAbortControllerRef.current = controller;
+      setDownloadState({ itemId: item._id, fileName: fallbackName, progress: 0, loaded: 0, total: 0 });
+    }
+
     try {
-      if (mode === "preview") {
-        // Keep the protected endpoint URL and pass the auth token to PDF.js.
-        // PDF.js can then request only the required byte ranges.
+      // PDFs retain PDF.js range loading; all other formats are fetched as blobs.
+      if (mode === "preview" && getPreviewKind(item.mimeType || item.contentType || "", fallbackName) === "pdf") {
         setProtectedPreview({
           url: `${API_BASE}/api/admin/public/preview/interview-pdf/${item._id}`,
-          httpHeaders: getAuthHeaders(),
-          title: item.title || item.fileName || "Interview Material",
+          kind: "pdf",
+          name: fallbackName,
+          title: item.title || fallbackName,
         });
         toast.success("PDF preview ready");
+        return;
+      }
+
+      const response = await axios.get(
+        `${API_BASE}/api/admin/public/download/interview-pdf/${item._id}`,
+        {
+          headers: getAuthHeaders(),
+          responseType: "blob",
+          timeout: 0,
+          signal: controller?.signal,
+          onDownloadProgress: mode === "download" ? (event) => {
+            const loaded = Number(event.loaded || 0);
+            const total = Number(event.total || 0);
+            setDownloadState((current) => current ? {
+              ...current,
+              loaded,
+              total,
+              progress: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0,
+            } : current);
+          } : undefined,
+        }
+      );
+
+      const mime = response.headers?.["content-type"] || item.mimeType || item.contentType || "application/octet-stream";
+      const disposition = response.headers?.["content-disposition"] || "";
+      const encodedName = disposition.match(/filename\\*=UTF-8''([^;]+)/i)?.[1];
+      const plainName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+      let fileName = fallbackName;
+      try {
+        if (encodedName) fileName = decodeURIComponent(encodedName);
+        else if (plainName) fileName = plainName;
+      } catch { /* keep fallback filename */ }
+
+      const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: mime });
+      const objectUrl = URL.createObjectURL(blob);
+
+      if (mode === "preview") {
+        setProtectedPreview({
+          url: objectUrl,
+          blob,
+          kind: getPreviewKind(mime, fileName),
+          name: fileName,
+          title: item.title || fileName,
+        });
+        toast.success("File preview ready");
       } else {
-        const response = await axios.get(
-          `${API_BASE}/api/admin/public/download/interview-pdf/${item._id}`,
-          {
-            headers: getAuthHeaders(),
-            responseType: "blob",
-            timeout: 60000,
-          }
-        );
-        const blob = response.data instanceof Blob
-          ? response.data
-          : new Blob([response.data], { type: response.headers?.["content-type"] || "application/octet-stream" });
-        const objectUrl = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = objectUrl;
-        link.download = item.fileName || `${item.title || "interview-material"}.pdf`;
+        link.download = fileName;
         document.body.appendChild(link);
         link.click();
         link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 120000);
         toast.success("Download started!");
       }
     } catch (err) {
+      if (axios.isCancel(err) || err?.code === "ERR_CANCELED" || err?.name === "CanceledError" || controller?.signal.aborted) return;
       console.error(`Interview material ${mode} error:`, err);
       const status = err?.response?.status;
-      if (status === 401) {
-        toast.error("Session expire ho gaya. Dobara login karo.");
-      } else if (status === 403) {
-        toast.error("Pehle Interview Material ka payment complete karo.");
-      } else {
-        toast.error(err?.response?.data?.message || "File open nahi ho paayi.");
+      if (status === 401) toast.error("Session expire ho gaya. Dobara login karo.");
+      else if (status === 403) toast.error("Pehle Interview Material ka payment complete karo.");
+      else {
+        let message = err?.response?.data?.message || "File open nahi ho paayi.";
+        if (err?.response?.data instanceof Blob) {
+          try { message = JSON.parse(await err.response.data.text())?.message || message; } catch { /* keep fallback */ }
+        }
+        toast.error(message);
       }
     } finally {
-      setLoadingItemId(null);
+      if (controller && downloadAbortControllerRef.current === controller) {
+        downloadAbortControllerRef.current = null;
+        setDownloadState(null);
+      }
+      if (mode === "preview") setLoadingItemId(null);
     }
   };
 
@@ -1263,13 +1376,32 @@ const InterviewPrep = () => {
         <div className="fixed inset-0 z-[10002] flex items-center justify-center bg-slate-950/80 p-2 sm:p-5">
           <div className="flex h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
-              <div className="min-w-0"><h3 className="truncate font-bold text-gray-900">{protectedPreview.title}</h3><p className="text-xs text-gray-500">High-resolution PDF preview</p></div>
-              <button type="button" onClick={closeProtectedPreview} className="shrink-0 rounded-full p-2 text-gray-500 hover:bg-gray-100" aria-label="Close PDF preview"><X size={21} /></button>
+              <div className="min-w-0">
+                <h3 className="truncate font-bold text-gray-900">{protectedPreview.title}</h3>
+                <p className="text-xs text-gray-500">{protectedPreview.name || "File"} · {String(protectedPreview.kind || "file").toUpperCase()} preview</p>
+              </div>
+              <button type="button" onClick={closeProtectedPreview} className="shrink-0 rounded-full p-2 text-gray-500 hover:bg-gray-100" aria-label="Close file preview"><X size={21} /></button>
             </div>
-            <PdfCanvasPreview
-              url={protectedPreview.url}
-              httpHeaders={protectedPreview.httpHeaders}
-            />
+            <UniversalFilePreview file={protectedPreview} />
+          </div>
+        </div>
+      )}
+
+      {downloadState && (
+        <div className="fixed bottom-4 right-4 z-[10010] w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-slate-800">Downloading {downloadState.fileName}</p>
+              <p className="text-xs text-slate-500">
+                {downloadState.total > 0
+                  ? `${downloadState.progress}% · ${(downloadState.loaded / 1048576).toFixed(1)} / ${(downloadState.total / 1048576).toFixed(1)} MB`
+                  : `${(downloadState.loaded / 1048576).toFixed(1)} MB downloaded`}
+              </p>
+            </div>
+            <button type="button" onClick={cancelFileDownload} className="shrink-0 rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50">Cancel</button>
+          </div>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full rounded-full bg-gradient-to-r from-sky-500 to-purple-600 transition-all" style={{ width: downloadState.total > 0 ? `${downloadState.progress}%` : "35%" }} />
           </div>
         </div>
       )}

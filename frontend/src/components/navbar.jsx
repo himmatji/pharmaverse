@@ -2660,6 +2660,11 @@ const Navbar = () => {
                   }
                 >
                   <button
+                    type="button"
+                    aria-label={`User menu for ${getDisplayName() || "your account"}`}
+                    aria-haspopup="true"
+                    aria-expanded={showUserMenu}
+                    title="Open user menu"
                     className={`
                       flex
                       items-center

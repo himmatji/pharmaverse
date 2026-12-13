@@ -253,6 +253,59 @@ const PdfCanvasPreview = ({ url, httpHeaders }) => {
   );
 };
 
+
+const getFileExtension = (name = "") =>
+  String(name).split("?")[0].split("#")[0].split(".").pop().toLowerCase();
+
+const getMPharmPreviewType = (name = "", mime = "") => {
+  const ext = getFileExtension(name);
+  const contentType = String(mime || "").toLowerCase();
+  if (ext === "pdf" || contentType.includes("pdf")) return "pdf";
+  if (ext === "docx" || contentType.includes("wordprocessingml")) return "docx";
+  if (["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif"].includes(ext) || contentType.startsWith("image/")) return "image";
+  if (["mp4", "webm", "ogv", "mov", "m4v"].includes(ext) || contentType.startsWith("video/")) return "video";
+  if (["mp3", "wav", "ogg", "m4a", "aac", "flac"].includes(ext) || contentType.startsWith("audio/")) return "audio";
+  if (["txt", "json", "csv", "xml", "html", "css", "js", "jsx", "ts", "tsx", "md", "log", "yaml", "yml"].includes(ext) ||
+      ["text/", "application/json", "application/xml", "application/javascript"].some((type) => contentType.includes(type))) return "text";
+  return "unsupported";
+};
+
+const UniversalMPharmPreview = ({ file, docxPreviewRef }) => {
+  const [textContent, setTextContent] = useState("");
+  const [textError, setTextError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    if (file?.type !== "text" || !file?.url) return undefined;
+    setTextContent("");
+    setTextError("");
+    fetch(file.url)
+      .then((response) => {
+        if (!response.ok) throw new Error("Text file load nahi ho paayi.");
+        return response.text();
+      })
+      .then((value) => {
+        if (!cancelled) {
+          if (getFileExtension(file.name) === "json") {
+            try { setTextContent(JSON.stringify(JSON.parse(value), null, 2)); }
+            catch { setTextContent(value); }
+          } else setTextContent(value);
+        }
+      })
+      .catch((error) => { if (!cancelled) setTextError(error.message); });
+    return () => { cancelled = true; };
+  }, [file]);
+
+  if (!file) return null;
+  if (file.type === "pdf") return <PdfCanvasPreview url={file.url} httpHeaders={file.httpHeaders} />;
+  if (file.type === "docx") return <div ref={docxPreviewRef} className="h-full overflow-auto p-2 sm:p-6 [&_.docx-wrapper]:!bg-slate-100 [&_.docx-wrapper]:!p-2 sm:[&_.docx-wrapper]:!p-6 [&_.docx]:!shadow-xl" />;
+  if (file.type === "image") return <div className="h-full flex items-center justify-center p-4"><img src={file.url} alt={file.name} className="max-w-full max-h-full object-contain" /></div>;
+  if (file.type === "video") return <div className="h-full flex items-center justify-center p-3"><video src={file.url} controls playsInline className="max-w-full max-h-full" /></div>;
+  if (file.type === "audio") return <div className="h-full flex items-center justify-center p-5"><audio src={file.url} controls className="w-full max-w-2xl" /></div>;
+  if (file.type === "text") return <div className="h-full overflow-auto p-4"><p className="text-sm text-red-600 mb-2">{textError}</p><pre className="whitespace-pre-wrap break-words rounded-xl bg-white p-4 text-xs sm:text-sm text-slate-800 shadow">{textContent || (textError ? "" : "Loading file...")}</pre></div>;
+  return <div className="h-full flex flex-col items-center justify-center gap-3 p-8 text-center text-gray-600"><FileText size={42} /><p>Is file format ka browser preview available nahi hai. Download karke compatible app mein open karein.</p><a href={file.url} download={file.name} className="rounded-lg bg-blue-600 px-4 py-2 text-white font-semibold">Download file</a></div>;
+};
+
 const MPharm = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -281,6 +334,8 @@ const MPharm = () => {
   const [accessLoading, setAccessLoading] = useState(false);
   const [previewFile, setPreviewFile] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [downloadState, setDownloadState] = useState(null);
+  const downloadAbortControllerRef = useRef(null);
   const docxPreviewRef = useRef(null);
 
   // ✅ Direct files for Crash Course / PYQs
@@ -1209,7 +1264,18 @@ const MPharm = () => {
     });
   };
 
+  useEffect(() => () => {
+    if (downloadAbortControllerRef.current) downloadAbortControllerRef.current.abort();
+  }, []);
+
   // ========== AUTHENTICATED VIEW & DOWNLOAD ==========
+  const cancelFileDownload = () => {
+    if (downloadAbortControllerRef.current) {
+      downloadAbortControllerRef.current.abort();
+      downloadAbortControllerRef.current = null;
+    }
+  };
+
   const fetchProtectedFile = async (item, mode) => {
     if (!item?._id || !/^[a-fA-F0-9]{24}$/.test(String(item._id))) {
       toast.error("Invalid document ID");
@@ -1222,48 +1288,55 @@ const MPharm = () => {
       return;
     }
 
+    let controller = null;
     try {
       if (mode === "view") setPreviewLoading(true);
       const endpoint = mode === "view" ? "preview" : "download";
       const url = `${API_BASE}/api/admin/public/${endpoint}/note/${item._id}`;
       const fileName = item.fileName || item.title || "MPharm-document";
-      const extension = String(fileName).split(".").pop().toLowerCase();
       const mimeHint = String(item.mimeType || item.mimetype || item.contentType || "").toLowerCase();
-      const isPdf = extension === "pdf" || mimeHint.includes("pdf");
+      const previewType = getMPharmPreviewType(fileName, mimeHint);
 
-      // PDF preview is streamed by PDF.js with authenticated byte-range requests.
-      // Other formats retain the existing Blob-based preview flow.
-      if (mode === "view" && isPdf) {
+      // PDF.js uses authenticated range requests to avoid downloading the whole PDF first.
+      if (mode === "view" && previewType === "pdf") {
         setPreviewFile((current) => {
           if (current?.url?.startsWith("blob:")) URL.revokeObjectURL(current.url);
-          return {
-            url,
-            type: "pdf",
-            name: fileName,
-            httpHeaders: { Authorization: `Bearer ${token}` },
-          };
+          return { url, type: "pdf", name: fileName, httpHeaders: { Authorization: `Bearer ${token}` } };
         });
         return;
+      }
+
+      if (mode === "download") {
+        cancelFileDownload();
+        controller = new AbortController();
+        downloadAbortControllerRef.current = controller;
+        setDownloadState({ name: fileName, loaded: 0, total: Number(item.fileSizeBytes || 0), percent: 0 });
       }
 
       const response = await axios.get(url, {
         headers: { Authorization: `Bearer ${token}` },
         responseType: "blob",
+        signal: controller?.signal,
+        timeout: 0,
+        onDownloadProgress: mode === "download" ? (event) => {
+          const total = event.total || Number(item.fileSizeBytes || 0);
+          const loaded = event.loaded || 0;
+          setDownloadState({ name: fileName, loaded, total, percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null });
+        } : undefined,
       });
 
+      const blob = response.data;
+      const mime = String(blob.type || response.headers?.["content-type"] || mimeHint).toLowerCase();
+      const resolvedType = getMPharmPreviewType(fileName, mime);
+
       if (mode === "view") {
-        const blob = response.data;
-        const mime = String(blob.type || response.headers?.["content-type"] || mimeHint).toLowerCase();
-        const type = mime.includes("pdf") || extension === "pdf" ? "pdf"
-          : mime.includes("wordprocessingml") || extension === "docx" ? "docx"
-          : mime.startsWith("image/") ? "image" : "unsupported";
         const blobUrl = URL.createObjectURL(blob);
         setPreviewFile((current) => {
           if (current?.url?.startsWith("blob:")) URL.revokeObjectURL(current.url);
-          return { url: blobUrl, type, name: fileName };
+          return { url: blobUrl, type: resolvedType, name: fileName };
         });
       } else {
-        const blobUrl = URL.createObjectURL(response.data);
+        const blobUrl = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = blobUrl;
         link.download = fileName;
@@ -1271,14 +1344,23 @@ const MPharm = () => {
         link.click();
         document.body.removeChild(link);
         window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        toast.success("Download complete");
       }
     } catch (error) {
-      console.error("M.Pharm protected file request failed:", error);
-      toast.error(error.response?.status === 403
-        ? "Is semester ke content ke liye pehle payment karo."
-        : error.response?.data?.message || "File open/download nahi ho paayi.");
+      if (axios.isCancel(error) || error?.code === "ERR_CANCELED" || error?.name === "CanceledError") {
+        toast("Download cancelled.", { icon: "ℹ️" });
+      } else {
+        console.error("M.Pharm protected file request failed:", error);
+        toast.error(error.response?.status === 403
+          ? "Is semester ke content ke liye pehle payment karo."
+          : error.response?.data?.message || "File open/download nahi ho paayi.");
+      }
     } finally {
       if (mode === "view") setPreviewLoading(false);
+      if (mode === "download") {
+        if (downloadAbortControllerRef.current === controller) downloadAbortControllerRef.current = null;
+        setDownloadState(null);
+      }
     }
   };
 
@@ -2498,11 +2580,27 @@ const MPharm = () => {
             </div>
             <div className="flex-1 min-h-0 overflow-auto bg-slate-100">
               {previewLoading && <div className="h-full flex items-center justify-center text-gray-600">Loading preview...</div>}
-              {!previewLoading && previewFile?.type === "pdf" && <PdfCanvasPreview url={previewFile.url} httpHeaders={previewFile.httpHeaders} />}
-              {!previewLoading && previewFile?.type === "docx" && <div ref={docxPreviewRef} className="h-full overflow-auto p-2 sm:p-6 [&_.docx-wrapper]:!bg-slate-100 [&_.docx-wrapper]:!p-2 sm:[&_.docx-wrapper]:!p-6 [&_.docx]:!shadow-xl" />}
-              {!previewLoading && previewFile?.type === "image" && <div className="h-full flex items-center justify-center p-4"><img src={previewFile.url} alt={previewFile.name} className="max-w-full max-h-full object-contain" /></div>}
-              {!previewLoading && previewFile?.type === "unsupported" && <div className="p-8 text-center text-gray-600">Is file format ka browser preview available nahi hai. Download button se file open karein.</div>}
+              {!previewLoading && previewFile && <UniversalMPharmPreview file={previewFile} docxPreviewRef={docxPreviewRef} />}
             </div>
+          </div>
+        </div>
+      )}
+
+      {downloadState && (
+        <div className="fixed bottom-4 right-4 z-[10000] w-[min(92vw,360px)] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-slate-800">Downloading {downloadState.name}</p>
+              <p className="text-xs text-slate-500">
+                {downloadState.loaded ? `${(downloadState.loaded / (1024 * 1024)).toFixed(1)} MB` : "Starting download"}
+                {downloadState.total ? ` / ${(downloadState.total / (1024 * 1024)).toFixed(1)} MB` : ""}
+                {downloadState.percent != null ? ` · ${downloadState.percent}%` : ""}
+              </p>
+            </div>
+            <button type="button" onClick={cancelFileDownload} className="shrink-0 rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-700">Cancel</button>
+          </div>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full rounded-full bg-blue-600 transition-all" style={{ width: `${downloadState.percent ?? 5}%` }} />
           </div>
         </div>
       )}
