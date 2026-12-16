@@ -58,7 +58,7 @@ const categories = [
     gradient: "from-blue-600 via-indigo-600 to-purple-600",
     bgGradient: "from-blue-50 via-indigo-50 to-purple-50",
     glowColor: "rgba(99, 102, 241, 0.3)",
-    description: "Click below to view notes by Imperfect Pharmacy",
+    description: "Click below to view notes by Pharmaverse",
     stats: "500+ PDFs",
     badge: "Most Popular",
   },
@@ -69,10 +69,12 @@ const categories = [
     gradient: "from-orange-500 via-amber-500 to-yellow-500",
     bgGradient: "from-orange-50 via-amber-50 to-yellow-50",
     glowColor: "rgba(251, 146, 60, 0.3)",
-    description: "Click below to view Exam Crash Course by Imperfect Pharmacy",
+    description: "Click below to view Exam Crash Course by Pharmaverse",
     stats: "8 Semesters",
     badge: "🔥 Crash",
   },
+
+
   {
     id: "PYQs",
     label: "PYQs",
@@ -80,11 +82,13 @@ const categories = [
     gradient: "from-rose-500 via-pink-500 to-purple-500",
     bgGradient: "from-rose-50 via-pink-50 to-purple-50",
     glowColor: "rgba(244, 63, 94, 0.3)",
-    description: "Click below to view PYQs by Imperfect Pharmacy",
+    description: "Click below to view PYQs by Pharmaverse",
     stats: "1000+ Questions",
     badge: "📝 Exam",
   },
 ];
+
+
 
 // ========== SEMESTER COLORS ==========
 const semesterColors = [
