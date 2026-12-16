@@ -328,6 +328,27 @@ const DIRECT_UPLOAD_DIR =
 
 fs.mkdirSync(DIRECT_UPLOAD_DIR, { recursive: true });
 
+// Resolve only files inside DIRECT_UPLOAD_DIR. Older records may contain an
+// absolute path from a previous deployment directory; in that case retry the
+// basename inside the current private upload directory.
+const resolveDirectUploadPath = (storedPath) => {
+  if (!storedPath) return null;
+  const root = path.resolve(DIRECT_UPLOAD_DIR);
+  const raw = String(storedPath);
+  const candidates = [];
+  const resolved = path.resolve(raw);
+  if (resolved.startsWith(`${root}${path.sep}`)) candidates.push(resolved);
+  const base = path.basename(raw);
+  if (base && base !== '.' && base !== '..') {
+    const recovered = path.resolve(root, base);
+    if (recovered.startsWith(`${root}${path.sep}`) && !candidates.includes(recovered)) candidates.push(recovered);
+  }
+  return candidates.find((candidate) => {
+    try { return fs.existsSync(candidate) && fs.statSync(candidate).isFile(); }
+    catch { return false; }
+  }) || null;
+};
+
 // Interview Material uses the same private disk directory. Chunk staging is
 // kept in a hidden subdirectory and is never exposed through /uploads.
 const INTERVIEW_UPLOAD_DIR = path.join(DIRECT_UPLOAD_DIR, "interview-materials");
@@ -5812,9 +5833,35 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
       }
     }
 
-    const note = await Note.findOne(query).sort({ createdAt: 1, _id: 1 });
+    let note = await Note.findOne(query).sort({ createdAt: 1, _id: 1 });
+
+    // Subject names in older uploads may differ slightly from the frontend
+    // subject catalogue. If exact Notes lookup misses, use the first Unit-1
+    // Notes file for the same course and semester/year (and D.Pharm language).
+    if (!note && category === "Notes") {
+      const fallbackQuery = {
+        course: exactRegex(course),
+        category: exactRegex(category),
+        unit: 1,
+      };
+      if (isBPharm) {
+        fallbackQuery.semester = selectedNumber;
+      } else {
+        fallbackQuery.$and = [{ $or: [
+          { year: { $in: selectedNumber === 1 ? ["1st Year", "1", "Year 1", 1] : ["2nd Year", "2", "Year 2", 2] } },
+          { semester: selectedNumber }
+        ] }];
+        if (language) fallbackQuery.language = exactRegex(language);
+      }
+      note = await Note.findOne(fallbackQuery).sort({ createdAt: 1, _id: 1 });
+    }
+
     if (!note) {
-      return res.status(404).json({ success: false, message: "Sample file is not available for this year/category yet" });
+      return res.status(404).json({
+        success: false,
+        code: "SAMPLE_CONTENT_NOT_FOUND",
+        message: `No uploaded ${category} sample was found for ${course} ${isBPharm ? `Semester ${selectedNumber}` : `Year ${selectedNumber}`}. Check that the file is uploaded under this exact branch and category.`
+      });
     }
 
     let originalBuffer;
@@ -5822,15 +5869,15 @@ router.get("/public/semester-sample/:semester", async (req, res) => {
     let fileName = String(note.fileName || `sample-${selectedNumber}`);
 
     if (note.filePath) {
-      const resolvedPath = path.resolve(note.filePath);
-      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
-      if (!resolvedPath.startsWith(`${allowedRoot}${path.sep}`)) {
-        return res.status(403).json({ success: false, message: "Invalid file location" });
+      const resolvedPath = resolveDirectUploadPath(note.filePath);
+      if (!resolvedPath) {
+        return res.status(404).json({
+          success: false,
+          code: "SAMPLE_PHYSICAL_FILE_NOT_FOUND",
+          message: "The sample record exists, but its uploaded file is missing from the server. Re-upload this file from Admin."
+        });
       }
-      if (!fs.existsSync(resolvedPath)) {
-        return res.status(404).json({ success: false, message: "Sample file not found on server" });
-      }
-      originalBuffer = fs.readFileSync(resolvedPath);
+      originalBuffer = await fs.promises.readFile(resolvedPath);
     } else {
       // Notes uploaded by the admin are stored as a data URL. Older records may
       // contain raw base64, whitespace, or a data URL with extra parameters.
@@ -6045,16 +6092,18 @@ router.get("/public/mpharm-semester-sample/:semester", async (req, res) => {
       filter.isDirectFile = true;
     }
 
-    const material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
-    if (!material) return res.status(404).json({ success: false, message: "M.Pharm sample file not found for this specialization/semester" });
+    let material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
+    if (!material && category === "Notes") {
+      const fallbackFilter = { ...filter };
+      delete fallbackFilter.subject;
+      material = await Note.findOne(fallbackFilter).sort({ createdAt: 1, _id: 1 });
+    }
+    if (!material) return res.status(404).json({ success: false, code: "SAMPLE_CONTENT_NOT_FOUND", message: "M.Pharm sample not found. Verify the specialization, semester and uploaded category." });
 
     let sourceBuffer;
     if (material.filePath) {
-      const diskPath = path.resolve(material.filePath);
-      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
-      if (!diskPath.startsWith(`${allowedRoot}${path.sep}`) || !fs.existsSync(diskPath)) {
-        return res.status(404).json({ success: false, message: "M.Pharm sample file is missing on server" });
-      }
+      const diskPath = resolveDirectUploadPath(material.filePath);
+      if (!diskPath) return res.status(404).json({ success: false, code: "SAMPLE_PHYSICAL_FILE_NOT_FOUND", message: "M.Pharm sample file is missing on server. Re-upload it from Admin." });
       sourceBuffer = await fs.promises.readFile(diskPath);
     } else if (material.fileData) {
       const raw = Buffer.isBuffer(material.fileData) ? material.fileData.toString("utf8") : String(material.fileData);
@@ -6128,15 +6177,17 @@ router.get("/public/phd-semester-sample/:semester", async (req, res) => {
     } else {
       filter.isDirectFile = true;
     }
-    const material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
-    if (!material) return res.status(404).json({ success: false, message: "PhD sample file not found for this semester/category" });
+    let material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
+    if (!material && category === "Notes") {
+      const fallbackFilter = { ...filter };
+      delete fallbackFilter.subject;
+      material = await Note.findOne(fallbackFilter).sort({ createdAt: 1, _id: 1 });
+    }
+    if (!material) return res.status(404).json({ success: false, code: "SAMPLE_CONTENT_NOT_FOUND", message: "PhD sample file not found. Verify the semester and uploaded category." });
     let sourceBuffer;
     if (material.filePath) {
-      const diskPath = path.resolve(material.filePath);
-      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
-      if (!diskPath.startsWith(`${allowedRoot}${path.sep}`) || !fs.existsSync(diskPath)) {
-        return res.status(404).json({ success: false, message: "PhD sample file is missing on server" });
-      }
+      const diskPath = resolveDirectUploadPath(material.filePath);
+      if (!diskPath) return res.status(404).json({ success: false, code: "SAMPLE_PHYSICAL_FILE_NOT_FOUND", message: "PhD sample file is missing on server. Re-upload it from Admin." });
       sourceBuffer = await fs.promises.readFile(diskPath);
     } else if (material.fileData) {
       const raw = Buffer.isBuffer(material.fileData) ? material.fileData.toString("utf8") : String(material.fileData);
@@ -6210,17 +6261,19 @@ router.get("/public/pharmd-year-sample/:year", async (req, res) => {
       filter.isDirectFile = true;
     }
 
-    const material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
-    if (!material) return res.status(404).json({ success: false, message: "Pharm.D sample not found" });
+    let material = await Note.findOne(filter).sort({ createdAt: 1, _id: 1 });
+    if (!material && category === "Notes") {
+      const fallbackFilter = { ...filter };
+      delete fallbackFilter.subject;
+      material = await Note.findOne(fallbackFilter).sort({ createdAt: 1, _id: 1 });
+    }
+    if (!material) return res.status(404).json({ success: false, code: "SAMPLE_CONTENT_NOT_FOUND", message: "Pharm.D sample not found. Verify the year and uploaded category." });
 
     let sourceBuffer;
     if (material.filePath) {
-      const resolved = path.resolve(material.filePath);
-      const allowedRoot = path.resolve(DIRECT_UPLOAD_DIR);
-      if (!resolved.startsWith(allowedRoot + path.sep) || !fs.existsSync(resolved)) {
-        return res.status(404).json({ success: false, message: "Sample file not found" });
-      }
-      sourceBuffer = fs.readFileSync(resolved);
+      const resolved = resolveDirectUploadPath(material.filePath);
+      if (!resolved) return res.status(404).json({ success: false, code: "SAMPLE_PHYSICAL_FILE_NOT_FOUND", message: "Pharm.D sample file is missing on server. Re-upload it from Admin." });
+      sourceBuffer = await fs.promises.readFile(resolved);
     } else if (material.fileData) {
       const match = String(material.fileData).match(/^data:([^;]+);base64,(.+)$/);
       if (!match) return res.status(415).json({ success: false, message: "Sample file format unsupported" });

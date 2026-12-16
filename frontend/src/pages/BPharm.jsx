@@ -1022,30 +1022,15 @@ const BPharm = () => {
       const fileExtension = fileName.split(".").pop()?.toLowerCase() || "";
       const declaredType = String(
         item.mimeType || item.mimetype || item.fileType || item.contentType || ""
-      ).toLowerCase();
+      ).split(";")[0].trim().toLowerCase();
 
-      // Keep the existing secure byte-range PDF viewer for PDFs.
-      if (fileExtension === "pdf" || declaredType.includes("pdf")) {
-        setProtectedPdfPreview({
-          id: item._id,
-          title: fileName,
-          kind: "pdf",
-          url: `${API_BASE}/api/admin/public/preview/note/${item._id}`,
-          httpHeaders: { Authorization: `Bearer ${token}` },
-        });
-        return;
-      }
+      setProtectedPdfPreview({ id: item._id, title: fileName, kind: "loading" });
 
-      // Other formats are fetched as a protected Blob and rendered by type.
       try {
-        setProtectedPdfPreview({
-          id: item._id,
-          title: fileName,
-          kind: "loading",
-        });
-
+        // Use INLINE preview for every file type. Do not use the download route
+        // for previews (it increments download counts and download history).
         const response = await axios.get(
-          `${API_BASE}/api/admin/public/download/note/${item._id}`,
+          `${API_BASE}/api/admin/public/preview/note/${item._id}`,
           {
             responseType: "blob",
             timeout: 0,
@@ -1059,70 +1044,55 @@ const BPharm = () => {
         const responseType = String(
           response.headers?.["content-type"] || declaredType || "application/octet-stream"
         ).split(";")[0].trim().toLowerCase();
-
         const blob = response.data instanceof Blob
           ? response.data
           : new Blob([response.data], { type: responseType });
 
-        if (!blob.size) throw new Error("File empty hai ya server se receive nahi hui.");
+        if (!blob.size) throw new Error("Server ne empty file bheji hai.");
 
-        const textExtensions = [
-          "txt", "json", "csv", "tsv", "xml", "html", "htm", "css", "js",
-          "jsx", "ts", "tsx", "md", "markdown", "log", "yaml", "yml",
-          "py", "java", "c", "cpp", "h", "sql", "sh", "env", "ini",
-        ];
-        const isTextFile =
-          responseType.startsWith("text/") ||
-          responseType.includes("json") ||
-          responseType.includes("xml") ||
-          responseType.includes("javascript") ||
-          textExtensions.includes(fileExtension);
-
-        let textContent = null;
-        if (isTextFile) {
-          textContent = await blob.text();
-
-          // Some API error handlers return JSON with HTTP 200. Do not mistake
-          // a real .json document for an error response.
-          if (responseType.includes("json") && fileExtension !== "json") {
-            try {
-              const parsed = JSON.parse(textContent);
-              if (parsed?.success === false || parsed?.error) {
-                throw new Error(parsed?.message || parsed?.error || "File access denied.");
-              }
-            } catch (parseError) {
-              if (parseError instanceof Error && !/Unexpected token|JSON/.test(parseError.message)) {
-                throw parseError;
-              }
-              // Plain text returned with a JSON content type can still be previewed.
+        // A few reverse-proxy/error handlers can return JSON inside a Blob.
+        if (responseType.includes("application/json") && fileExtension !== "json") {
+          const body = await blob.text();
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed?.success === false || parsed?.message || parsed?.error) {
+              throw new Error(parsed.message || parsed.error || "File preview failed.");
             }
+          } catch (parseError) {
+            if (parseError instanceof Error && parseError.message !== "Unexpected end of JSON input" && !/Unexpected token/.test(parseError.message)) throw parseError;
           }
         }
 
-        const inferredMimeTypes = {
-          png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-          webp: "image/webp", svg: "image/svg+xml", mp4: "video/mp4", webm: "video/webm",
-          mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
+        const inferredMime = {
+          pdf: "application/pdf", txt: "text/plain", json: "application/json",
+          csv: "text/csv", md: "text/markdown", html: "text/html", htm: "text/html",
+          xml: "application/xml", svg: "image/svg+xml", png: "image/png",
+          jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+          mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime",
+          mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4",
         };
-        const finalContentType =
-          responseType === "application/octet-stream"
-            ? (declaredType || inferredMimeTypes[fileExtension] || responseType)
-            : responseType;
-        const previewBlob = finalContentType !== blob.type
-          ? new Blob([blob], { type: finalContentType })
-          : blob;
+        const finalContentType = responseType === "application/octet-stream"
+          ? (declaredType && declaredType !== "application/octet-stream"
+              ? declaredType
+              : (inferredMime[fileExtension] || responseType))
+          : responseType;
+        const previewBlob = blob.type === finalContentType ? blob : new Blob([blob], { type: finalContentType });
         const objectUrl = URL.createObjectURL(previewBlob);
+
+        const textExtensions = ["txt", "json", "csv", "tsv", "xml", "html", "htm", "css", "js", "jsx", "ts", "tsx", "md", "markdown", "log", "yaml", "yml", "py", "java", "c", "cpp", "h", "sql", "sh", "env", "ini"];
+        const isText = finalContentType.startsWith("text/") || finalContentType.includes("json") || finalContentType.includes("xml") || finalContentType.includes("javascript") || textExtensions.includes(fileExtension);
+        const textContent = isText ? await previewBlob.text() : null;
+        const kind = finalContentType === "application/pdf" || fileExtension === "pdf" ? "pdf"
+          : isText ? "text"
+          : finalContentType.startsWith("image/") ? "image"
+          : finalContentType.startsWith("video/") ? "video"
+          : finalContentType.startsWith("audio/") ? "audio"
+          : "unsupported";
 
         setProtectedPdfPreview({
           id: item._id,
           title: fileName,
-          kind: isTextFile ? "text" : (
-            responseType.startsWith("image/") ? "image" :
-            responseType.startsWith("video/") ? "video" :
-            responseType.startsWith("audio/") ? "audio" :
-            responseType === "application/pdf" ? "pdf" :
-            "unsupported"
-          ),
+          kind,
           contentType: finalContentType,
           textContent,
           url: objectUrl,
@@ -1131,11 +1101,21 @@ const BPharm = () => {
       } catch (error) {
         console.error("Protected file preview failed:", error);
         setProtectedPdfPreview(null);
+        let message = error?.message || "File preview open nahi ho paayi.";
+        if (error?.response?.data instanceof Blob) {
+          try {
+            const body = await error.response.data.text();
+            const parsed = JSON.parse(body);
+            message = parsed?.message || parsed?.error || message;
+          } catch { /* keep original error */ }
+        } else if (error?.response?.data?.message) {
+          message = error.response.data.message;
+        }
         const status = error?.response?.status;
         if (status === 401 || status === 403) {
-          toast.error(error?.response?.data?.message || "Is file ke liye payment/access required hai.");
+          toast.error(message || "Is file ke liye login/payment access required hai.");
         } else {
-          toast.error(error?.message || "File preview open nahi ho paayi.");
+          toast.error(message);
         }
       }
       return;
@@ -1325,7 +1305,10 @@ const BPharm = () => {
         subject: firstSubject || category,
         url,
         contentType,
-        fileName: decodeURIComponent(response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`),
+        fileName: (() => {
+          const value = response.headers?.["x-preview-file-name"] || `Semester-${semester}-sample`;
+          try { return decodeURIComponent(value); } catch { return value; }
+        })(),
         downloadOnly: response.headers?.["x-preview-download-only"] === "true",
       });
     } catch (error) {
@@ -2568,7 +2551,6 @@ const BPharm = () => {
               <PdfCanvasPreview
                 key={protectedPdfPreview.id}
                 url={protectedPdfPreview.url}
-                httpHeaders={protectedPdfPreview.httpHeaders}
               />
             ) : protectedPdfPreview.kind === "text" ? (
               <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3 sm:p-6">
