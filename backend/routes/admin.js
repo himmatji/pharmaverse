@@ -1225,7 +1225,9 @@ const handleAdminUpload = async (req, res) => {
 
         filePath: notesPermanentPath,
 
-        isDirectFile: true,
+        // IMPORTANT: subject-wise Notes are normal content, not direct files.
+        // Only Exam Crash Course and PYQs use isDirectFile: true.
+        isDirectFile: false,
 
         isPremium:
           isPremium === "true" ||
@@ -6039,7 +6041,6 @@ router.get("/public/mpharm-semester-sample/:semester", async (req, res) => {
       if (!subject) return res.status(400).json({ success: false, message: "Subject is required for M.Pharm Notes sample" });
       filter.subject = exactRegex(subject);
       filter.unit = 1;
-      filter.isDirectFile = { $ne: true };
     } else {
       filter.isDirectFile = true;
     }
@@ -6124,7 +6125,6 @@ router.get("/public/phd-semester-sample/:semester", async (req, res) => {
       if (!subject) return res.status(400).json({ success: false, message: "Subject is required for PhD Notes sample" });
       filter.subject = exactRegex(subject);
       filter.unit = 1;
-      filter.isDirectFile = { $ne: true };
     } else {
       filter.isDirectFile = true;
     }
@@ -6206,7 +6206,6 @@ router.get("/public/pharmd-year-sample/:year", async (req, res) => {
       if (!subject) return res.status(400).json({ success: false, message: "Subject is required for Notes sample" });
       filter.subject = { $regex: `^${subject.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" };
       filter.unit = 1;
-      filter.isDirectFile = { $ne: true };
     } else {
       filter.isDirectFile = true;
     }
@@ -7182,6 +7181,10 @@ router.get(
         "GET /public/paid-pdfs",
         "GET /public/papers",
         "GET /public/direct-files",
+        "GET /public/semester-sample/:semester",
+        "GET /public/mpharm-semester-sample/:semester",
+        "GET /public/phd-semester-sample/:semester",
+        "GET /public/pharmd-year-sample/:year",
         "GET /public/preview/:type/:id",
         "GET /public/download/:type/:id",
         "GET /interview-materials",
